@@ -1,66 +1,91 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 import { routeAccessMap } from "@/lib/settings";
 
+const VALID_ROLES = ["admin", "teacher", "student", "parent"];
+
+function allowDashboardRequest(req: NextRequest, pathname: string) {
+  const headers = new Headers(req.headers);
+  headers.set("x-dashboard-path", pathname);
+  return NextResponse.next({ request: { headers } });
+}
+
 export async function middleware(req: NextRequest) {
-  const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
   const { pathname } = req.nextUrl;
 
-  console.log("🔑 Middleware token:", token); // debug
-
-  // Allow NextAuth API & login page
-  if (pathname.startsWith("/api/auth") || pathname === "/sign-in") {
+  // Allow NextAuth API requests
+  if (pathname.startsWith("/api/auth")) {
     return NextResponse.next();
   }
 
-  // Root path ("/")
+  const token = await getToken({
+    req,
+    secret: process.env.NEXTAUTH_SECRET,
+  });
+
+  const role =
+    typeof token?.role === "string" &&
+    VALID_ROLES.includes(token.role)
+      ? token.role
+      : null;
+
+  // Redirect users visiting the root URL
   if (pathname === "/") {
-    if (token?.role) {
-      const url = req.nextUrl.clone();
-      url.pathname = `/dashboard/${token.role}`;
-      return NextResponse.redirect(url);
-    } else {
-      return NextResponse.next(); // show homepage (or redirect manually from homepage if you want)
-    }
+    const url = req.nextUrl.clone();
+    url.pathname = role ? `/dashboard/${role}` : "/sign-in";
+    return NextResponse.redirect(url);
   }
 
-  // Protect dashboard routes
+  // Handle sign-in page
+  if (pathname === "/sign-in") {
+    return NextResponse.next();
+  }
+
+  // Protect all dashboard routes
   if (pathname.startsWith("/dashboard")) {
-    if (!token) {
-      // not logged in → login page
+    // Require authentication
+    if (!role) {
       const url = req.nextUrl.clone();
       url.pathname = "/sign-in";
+      url.searchParams.set("callbackUrl", pathname);
       return NextResponse.redirect(url);
     }
 
-    const role = token.role as string;
-    console.log("🛡️ User role:", role, "Path:", pathname);
-
-    // Check role access map
+    // Check explicit route permissions
     for (const [pattern, allowedRoles] of Object.entries(routeAccessMap)) {
       const regex = new RegExp(`^/dashboard${pattern}$`);
+
       if (regex.test(pathname)) {
         if (!allowedRoles.includes(role)) {
           const url = req.nextUrl.clone();
           url.pathname = `/dashboard/${role}`;
+          url.search = "";
           return NextResponse.redirect(url);
         }
-        return NextResponse.next();
+
+        return allowDashboardRequest(req, pathname);
       }
     }
 
-    // Default: only allow their own dashboard
-    if (pathname.startsWith(`/dashboard/${role}`)) {
-      return NextResponse.next();
+    // Allow the user's own dashboard and its subroutes
+    const ownDashboard = `/dashboard/${role}`;
+
+    if (
+      pathname === ownDashboard ||
+      pathname.startsWith(`${ownDashboard}/`)
+    ) {
+      return allowDashboardRequest(req, pathname);
     }
 
-    // If no match → redirect to user’s role dashboard
+    // Redirect unauthorized or unrecognised dashboard routes
     const url = req.nextUrl.clone();
     url.pathname = `/dashboard/${role}`;
+    url.search = "";
+
     return NextResponse.redirect(url);
   }
 
-  // Allow everything else
   return NextResponse.next();
 }
 

@@ -1,33 +1,85 @@
-import Link from "next/link";
-import Image from "next/image";
-import Menu from "@/components/Menu";
-import Navbar from "@/components/Navbar";
-import NavbarWrapper from "@/components/NavbarWrapper";
+import { getActiveAccount } from "@/lib/authorization";
+import { redirect } from "next/navigation";
+import { headers } from "next/headers";
+import { routeAccessMap } from "@/lib/settings";
+import { ApplicationStatus, ParentRegistrationStatus, UserRole } from "@prisma/client";
+import prisma from "@/lib/prisma";
+import DashboardShell from "@/components/DashboardShell";
+import {
+  isDashboardRole,
+  type AdminReviewCounts,
+} from "@/lib/dashboardNavigation";
 
 
 // Dashboard layout component
-export default function DashboardLayout({
+export default async function DashboardLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const account = await getActiveAccount();
+  if (!account) {
+    redirect("/sign-in");
+  }
+
+  const pathname = (await headers()).get("x-dashboard-path");
+  if (!pathname) {
+    redirect("/sign-in");
+  }
+
+  const role = account.role.toLowerCase();
+  if (!isDashboardRole(role)) {
+    redirect("/sign-in");
+  }
+
+  let matchedRoute = false;
+
+  for (const [pattern, allowedRoles] of Object.entries(routeAccessMap)) {
+    if (new RegExp(`^/dashboard${pattern}$`).test(pathname)) {
+      matchedRoute = true;
+      if (!allowedRoles.includes(role)) {
+        redirect(`/dashboard/${role}`);
+      }
+      break;
+    }
+  }
+
+  const ownDashboard = `/dashboard/${role}`;
+  if (
+    !matchedRoute &&
+    pathname !== ownDashboard &&
+    !pathname.startsWith(`${ownDashboard}/`)
+  ) {
+    redirect(ownDashboard);
+  }
+
+  let pendingReviewCounts: AdminReviewCounts | null = null;
+  if (account.role === UserRole.ADMIN) {
+    const [students, teachers, parents] = await Promise.all([
+      prisma.user.count({
+        where: {
+          role: UserRole.STUDENT,
+          applicationStatus: ApplicationStatus.PENDING,
+          isActive: false,
+        },
+      }),
+      prisma.user.count({
+        where: {
+          role: UserRole.TEACHER,
+          applicationStatus: ApplicationStatus.PENDING,
+          isActive: false,
+        },
+      }),
+      prisma.parentRegistrationRequest.count({
+        where: { status: ParentRegistrationStatus.PENDING_REVIEW },
+      }),
+    ]);
+    pendingReviewCounts = { students, teachers, parents };
+  }
+
   return (
-    <div className="h-full flex">
-      {/* left dashboard */}
-      <div className="w-[14%] md:w-[8%] lg:w-[16%] xl:w-[14%] bg-myBlue2 text-white">
-        <Link href="/" className="flex items-center lg:jsutify-start gap-2 p-3">
-          <Image src="/logo.png" alt="logo" width={30} height={30} />
-          <span className="hidden lg:block font-bold">SchMgt</span>
-        </Link>
-        <Menu />
-      </div>
-      {/* right dashboard */}
-      <div className="w-[86%] md:w-[92%] lg:w-[84%] xl:w-[86%] bg-gray-100 flex flex-col">
-        <NavbarWrapper />
-        <div className="p-4">
-          {children}
-        </div> 
-      </div>
-    </div>
+    <DashboardShell role={role} pendingReviewCounts={pendingReviewCounts}>
+      {children}
+    </DashboardShell>
   );
 }

@@ -24,10 +24,10 @@ export type DeleteSubjectSchema = z.infer<typeof deleteSubjectSchema>;
 // ----------------- CLASS -----------------
 //
 export const createClassSchema = z.object({
-  name: z.string().min(1, "Class name is required!"),
-  capacity: z.coerce.number().min(1, "Capacity is required!"),
-  gradeId: z.coerce.number().min(1, "Grade is required!"),
-  supervisorId: z.string().optional(),
+  name: z.string().trim().min(1, "Class name is required!").max(80),
+  capacity: z.coerce.number().int().min(1, "Capacity must be a positive whole number!"),
+  gradeId: z.coerce.number().int().min(1, "Grade is required!"),
+  supervisorId: z.string().max(64).optional(),
 });
 
 export const updateClassSchema = createClassSchema.extend({
@@ -38,9 +38,26 @@ export const deleteClassSchema = z.object({
   id: z.coerce.number().min(1, "Class ID is required!"),
 });
 
+export const setClassActiveSchema = z.object({
+  id: z.coerce.number().int().min(1, "Class ID is required!"),
+  isActive: z.boolean(),
+});
+
+export const createGradeSchema = z.object({
+  level: z.coerce.number().int().min(1).max(6),
+});
+
+export const setGradeActiveSchema = z.object({
+  id: z.coerce.number().int().min(1, "Grade ID is required!"),
+  isActive: z.boolean(),
+});
+
 export type CreateClassSchema = z.infer<typeof createClassSchema>;
 export type UpdateClassSchema = z.infer<typeof updateClassSchema>;
 export type DeleteClassSchema = z.infer<typeof deleteClassSchema>;
+export type SetClassActiveSchema = z.infer<typeof setClassActiveSchema>;
+export type CreateGradeSchema = z.infer<typeof createGradeSchema>;
+export type SetGradeActiveSchema = z.infer<typeof setGradeActiveSchema>;
 
 //
 // ----------------- TEACHER -----------------
@@ -88,6 +105,7 @@ export type DeleteTeacherSchema = z.infer<typeof deleteTeacherSchema>;
 // ----------------- STUDENT -----------------
 //
 const baseStudentSchema = z.object({
+  admissionNumber: z.string().trim().min(1, "Admission number is required!"),
   username: z.string()
     .min(3, "Username must be at least 3 characters long!")
     .max(20, "Username must be at most 20 characters long!"),
@@ -102,7 +120,7 @@ const baseStudentSchema = z.object({
   sex: z.enum(["MALE", "FEMALE"], { message: "Sex is required!" }),
   gradeId: z.coerce.number().min(1, "Grade is required!"),
   classId: z.coerce.number().min(1, "Class is required!"),
-  parentId: z.string().min(1, "Parent Id is required!"),
+  parentIds: z.array(z.string().min(1)).min(1, "Select at least one parent or guardian!"),
 });
 
 // Create → password required
@@ -164,7 +182,6 @@ const baseParentSchema = z.object({
   address: z.string(),
   img: z.string().optional(),
   bloodType: z.string().min(1, "Blood Type is required!"),
-  createdAt: z.coerce.date().optional(),
 });
 
 // Create → password required
