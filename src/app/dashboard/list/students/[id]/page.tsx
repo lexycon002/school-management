@@ -4,34 +4,61 @@ import FormContainer from "@/components/FormContainer";
 import Performance from "@/components/Performance";
 import StudentAttendanceCard from "@/components/StudentAttendanceCard";
 import prisma from "@/lib/prisma";
-import { Class, Student } from "@prisma/client";
 import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/pages/api/auth/[...nextauth]";
+import {
+  AccessDeniedError,
+  requireStudentRecordAccess,
+} from "@/lib/authorization";
+import { getSchoolGradeLabel } from "@/lib/studentRegistrationGrades";
 
 interface PageProps {
-  params: { id: string };
-  searchParams?: { [key: string]: string | string[] | undefined };
+  params: Promise<{ id: string }>;
 }
 
 const SingleStudentPage = async ({ params }: PageProps) => {
-  const { id } = params;
+  const { id } = await params;
 
-  // ✅ Get session from NextAuth
-  const session = await getServerSession(authOptions);
-  const role = session?.user?.role as string | undefined;
+  let role: string;
+  try {
+    const account = await requireStudentRecordAccess(id);
+    role = account.role.toLowerCase();
+  } catch (error) {
+    if (error instanceof AccessDeniedError) {
+      return notFound();
+    }
+    throw error;
+  }
 
-  const student:
-    | (Student & {
-        class: Class & { _count: { lessons: number } };
-      })
-    | null = await prisma.student.findUnique({
+  const student = await prisma.student.findUnique({
     where: { id },
     include: {
-      class: { include: { _count: { select: { lessons: true } } } },
+      user: {
+        select: {
+          name: true,
+          email: true,
+          username: true,
+        },
+      },
+      parents: {
+        select: {
+          id: true,
+        },
+      },
+      class: {
+        include: {
+          _count: {
+            select: {
+              lessons: true,
+            },
+          },
+        },
+      },
+      grade: {
+        select: { level: true },
+      },
     },
   });
 
@@ -56,33 +83,44 @@ const SingleStudentPage = async ({ params }: PageProps) => {
                 className="w-36 h-36 rounded-full object-cover"
               />
             </div>
+
             <div className="w-2/3 flex flex-col justify-between gap-4">
               <div className="flex items-center gap-4">
                 <h1 className="text-xl font-semibold">
-                  {student.name + " " + student.surname}
+                  {student.user.name} {student.otherName ?? ""} {student.surname}
                 </h1>
+
                 {role === "admin" && (
-                  <FormContainer table="student" type="update" data={student} />
+                  <FormContainer
+                    table="student"
+                    type="update"
+                    data={student}
+                  />
                 )}
               </div>
+
               <p className="text-sm text-gray-500">
                 A computer science student.
               </p>
+
               <div className="flex items-center justify-between gap-2 flex-wrap text-xs font-medium">
                 <div className="w-full md:w-1/3 lg:w-full 2xl:w-1/3 flex items-center gap-2">
                   <Image src="/blood.png" alt="" width={14} height={14} />
                   <span>{student.bloodType}</span>
                 </div>
+
                 <div className="w-full md:w-1/3 lg:w-full 2xl:w-1/3 flex items-center gap-2">
                   <Image src="/date.png" alt="" width={14} height={14} />
                   <span>
                     {new Intl.DateTimeFormat("en-GB").format(student.birthday)}
                   </span>
                 </div>
+
                 <div className="w-full md:w-1/3 lg:w-full 2xl:w-1/3 flex items-center gap-2">
                   <Image src="/mail.png" alt="" width={14} height={14} />
-                  <span>{student.email || "-"}</span>
+                  <span>{student.user.email || "-"}</span>
                 </div>
+
                 <div className="w-full md:w-1/3 lg:w-full 2xl:w-1/3 flex items-center gap-2">
                   <Image src="/phone.png" alt="" width={14} height={14} />
                   <span>{student.phone || "-"}</span>
@@ -106,6 +144,7 @@ const SingleStudentPage = async ({ params }: PageProps) => {
                 <StudentAttendanceCard id={student.id} />
               </Suspense>
             </div>
+
             {/* Grade Card */}
             <div className="bg-white p-4 rounded-md flex gap-4 w-full md:w-[48%] xl:w-[45%] 2xl:w-[48%]">
               <Image
@@ -117,11 +156,13 @@ const SingleStudentPage = async ({ params }: PageProps) => {
               />
               <div>
                 <h1 className="text-xl font-semibold">
-                  {student.class.name.charAt(0)}th
+                  {getSchoolGradeLabel(student.grade.level) ??
+                    `Unsupported level ${student.grade.level}`}
                 </h1>
                 <span className="text-sm text-gray-400">Grade</span>
               </div>
             </div>
+
             {/* Lessons Card */}
             <div className="bg-white p-4 rounded-md flex gap-4 w-full md:w-[48%] xl:w-[45%] 2xl:w-[48%]">
               <Image
@@ -133,11 +174,12 @@ const SingleStudentPage = async ({ params }: PageProps) => {
               />
               <div>
                 <h1 className="text-xl font-semibold">
-                  {student.class._count.lessons}
+                  {student.class?._count.lessons ?? "—"}
                 </h1>
                 <span className="text-sm text-gray-400">Lessons</span>
               </div>
             </div>
+
             {/* Class Card */}
             <div className="bg-white p-4 rounded-md flex gap-4 w-full md:w-[48%] xl:w-[45%] 2xl:w-[48%]">
               <Image
@@ -148,7 +190,9 @@ const SingleStudentPage = async ({ params }: PageProps) => {
                 className="w-6 h-6"
               />
               <div>
-                <h1 className="text-xl font-semibold">{student.class.name}</h1>
+                <h1 className="text-xl font-semibold">
+                  {student.class?.name ?? "Not assigned"}
+                </h1>
                 <span className="text-sm text-gray-400">Class</span>
               </div>
             </div>
@@ -156,41 +200,56 @@ const SingleStudentPage = async ({ params }: PageProps) => {
         </div>
 
         {/* Bottom */}
-        <div className="mt-4 bg-white rounded-md p-4 h-[800px]">
-          <h1>Student&apos;s Schedule</h1>
-          <BigCalendarContainer type="classId" id={student.class.id} />
-        </div>
+        {student.class ? (
+          <div className="mt-4 bg-white rounded-md p-4 h-[800px]">
+            <h1>Student&apos;s Schedule</h1>
+            <BigCalendarContainer type="classId" id={student.class.id} />
+          </div>
+        ) : (
+          <p className="mt-4 rounded-md bg-white p-4 text-sm text-gray-600">
+            A class arm has not been allocated for this student yet.
+          </p>
+        )}
       </div>
 
       {/* Right */}
       <div className="w-full xl:w-1/3 flex flex-col gap-4">
         <div className="bg-white p-4 rounded-md">
           <h1 className="text-xl font-semibold">Shortcuts</h1>
+
           <div className="mt-4 flex gap-4 flex-wrap text-xs text-gray-500">
-            <Link
-              className="p-3 rounded-md bg-myBrown"
-              href={`/dashboard/list/lessons?classId=${student.class.id}`}
-            >
-              Student&apos;s Lessons
-            </Link>
-            <Link
-              className="p-3 rounded-md bg-secondary"
-              href={`/dashboard/list/teachers?classId=${student.class.id}`}
-            >
-              Student&apos;s Teachers
-            </Link>
-            <Link
-              className="p-3 rounded-md bg-primary"
-              href={`/dashboard/list/exams?classId=${student.class.id}`}
-            >
-              Student&apos;s Exams
-            </Link>
-            <Link
-              className="p-3 rounded-md bg-secondary"
-              href={`/dashboard/list/assignments?classId=${student.class.id}`}
-            >
-              Student&apos;s Assignments
-            </Link>
+            {student.class && (
+              <>
+                <Link
+                  className="p-3 rounded-md bg-myBrown"
+                  href={`/dashboard/list/lessons?classId=${student.class.id}`}
+                >
+                  Student&apos;s Lessons
+                </Link>
+
+                <Link
+                  className="p-3 rounded-md bg-secondary"
+                  href={`/dashboard/list/teachers?classId=${student.class.id}`}
+                >
+                  Student&apos;s Teachers
+                </Link>
+
+                <Link
+                  className="p-3 rounded-md bg-primary"
+                  href={`/dashboard/list/exams?classId=${student.class.id}`}
+                >
+                  Student&apos;s Exams
+                </Link>
+
+                <Link
+                  className="p-3 rounded-md bg-secondary"
+                  href={`/dashboard/list/assignments?classId=${student.class.id}`}
+                >
+                  Student&apos;s Assignments
+                </Link>
+              </>
+            )}
+
             <Link
               className="p-3 rounded-md bg-primary"
               href={`/dashboard/list/results?studentId=${student.id}`}
@@ -199,6 +258,7 @@ const SingleStudentPage = async ({ params }: PageProps) => {
             </Link>
           </div>
         </div>
+
         <Performance />
         <Announcements />
       </div>

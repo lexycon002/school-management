@@ -1,199 +1,132 @@
+
 "use client";
 
-import { z } from "zod";
-import { FieldError, useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import InputField from "../InputField";
-import Image from "next/image";
-import { CldUploadWidget } from "next-cloudinary";
-import { Dispatch, SetStateAction, startTransition, useActionState, useEffect, useState } from "react";
-import { createParentSchema, updateParentSchema } from "@/lib/formValidationSchemas";
-import { toast } from "react-toastify";
-import { createParent, updateParent } from "@/lib/actions";
+import { useState, useTransition, type Dispatch, type SetStateAction } from "react";
 import { useRouter } from "next/navigation";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { CldUploadWidget } from "next-cloudinary";
+import { z } from "zod";
+import InputField from "@/components/InputField";
+import {
+  createParentSchema,
+  updateParentSchema,
+} from "@/lib/formValidationSchemas";
+import { createParent, updateParent } from "@/lib/actions";
+import type { ParentFormData } from "./formTypes";
 
-
-const ParentForm = ({
-  type,
-  data,
-  setOpen,
-  relatedData,
-}: {
+type Props = {
   type: "create" | "update";
-  data?: any;
+  data?: ParentFormData;
   setOpen?: Dispatch<SetStateAction<boolean>>;
-  relatedData?: any;
-}) => {
-  const isCreate = type === "create";
+};
+
+const schema = z.union([updateParentSchema, createParentSchema]);
+
+const ParentForm = ({ type, data, setOpen }: Props) => {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const [message, setMessage] = useState("");
+  const [img, setImg] = useState<string>(data?.img ?? "");
+
   const {
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<any>({
-    resolver: zodResolver(isCreate ? createParentSchema : updateParentSchema),
+  } = useForm<z.input<typeof schema>, unknown, z.output<typeof schema>>({
+    resolver: zodResolver(schema),
+    defaultValues: {
+      ...(type === "update" ? { id: data?.id } : {}),
+      username: data?.user?.username ?? "",
+      name: data?.user?.name ?? "",
+      surname: data?.surname ?? "",
+      email: data?.user?.email ?? "",
+      phone: data?.phone ?? "",
+      address: data?.address ?? "",
+      bloodType: data?.bloodType ?? "",
+      password: "",
+    },
   });
 
+  const onSubmit = (values: z.output<typeof schema>) => {
+    setMessage("");
 
-  const [img, setImg] = useState<any>();
+    const payload = { ...values, img };
 
-  // Reducer for useActionState
+    startTransition(async () => {
+      const result =
+        type === "create"
+          ? await createParent(createParentSchema.parse(payload))
+          : await updateParent(
+              updateParentSchema.parse({ ...payload, id: data?.id }),
+            );
 
-  const parentReducer = async (state: { success: boolean; error: boolean }, payload: any) => {
-      try {
-        if (isCreate) {
-          await createParent({ ...payload, img: img?.secure_url });
-        } else {
-          await updateParent({ ...payload, img: img?.secure_url });
-        }
-        return { success: true, error: false };
-      } catch (e) {
-        return { success: false, error: true };
+      if (result.success) {
+        setOpen?.(false);
+        router.refresh();
+      } else {
+        setMessage("Unable to save parent. Please check the details.");
       }
-    };
-
- const [state, formAction] = useActionState(parentReducer, { success: false, error: false });
-
-  const onSubmit = handleSubmit((data) => {
-    console.log(data);
-    if (formAction) {
-      startTransition(() => {
-        formAction(data);
-      });
-    }
-  });
-
-  const router = useRouter();
-
-  useEffect(() => {
-    if (state.success) {
-      toast(`Parent has been ${type === "create" ? "created" : "updated"}!`);
-  if (setOpen) setOpen(false);
-      router.refresh();
-    }
-  }, [state, router, type, setOpen]);
-
-  const { subjects } = relatedData;
+    });
+  };
 
   return (
-    <form className="p-4 flex flex-col gap-4" onSubmit={onSubmit}>
-      <h1 className="text-xl font-semibold">
-        {type === "create" ? "Create a new student" : "Update student"}
-      </h1>
+    <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4">
+      {type === "update" && (
+        <input type="hidden" {...register("id")} />
+      )}
+      <h2 className="text-lg font-semibold">
+        {type === "create" ? "Register Parent" : "Update Parent"}
+      </h2>
 
-      <span className="text-sm text-gray-500">Account Information:</span>
-      <div className="flex justify-between flex-wrap gap-4">
-        <InputField
-          label="Username"
-          type="text"
-          register={register}
-          error={errors.username as FieldError | undefined}
-          name="username"
-        />
-        <InputField
-          label="Email"
-          type="email"
-          register={register}
-          error={errors.email as FieldError | undefined}
-          name="email"
-        />
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <InputField label="Username" name="username" register={register} error={errors.username} />
+        <InputField label="First name" name="name" register={register} error={errors.name} />
+        <InputField label="Surname" name="surname" register={register} error={errors.surname} />
+        <InputField label="Email" name="email" type="email" register={register} error={errors.email} />
+        <InputField label="Phone" name="phone" register={register} error={errors.phone} />
+        <InputField label="Address" name="address" register={register} error={errors.address} />
+        <InputField label="Blood type" name="bloodType" register={register} error={errors.bloodType} />
         <InputField
           label="Password"
+          name="password"
           type="password"
           register={register}
-          error={errors.password as FieldError | undefined}
-          name="password"
+          error={errors.password}
         />
       </div>
 
-      <span className="text-xs text-gray-400 font-medium">
-        Personal Information:
-      </span>
-      <div className="flex justify-between flex-wrap gap-4">
-        <InputField
-          label="First Name"
-          type="text"
-          register={register}
-          error={errors.firstName as FieldError | undefined}
-          name="firstName"
-        />
-        <InputField
-          label="Last Name"
-          type="text"
-          register={register}
-          error={errors.lastName as FieldError | undefined}
-          name="lastName"
-        />
-        <InputField
-          label="Phone"
-          type="text"
-          register={register}
-          error={errors.phone as FieldError | undefined}
-          name="phone"
-        />
-        <InputField
-          label="Address"
-          type="text"
-          register={register}
-          error={errors.address as FieldError | undefined}
-          name="address"
-        />
-        <InputField
-          label="Birthday"
-          type="date"
-          register={register}
-          error={errors.birthday as FieldError | undefined}
-          name="birthday"
-        />
-
-        {/* Sex select */}
-        <div className="flex flex-col gap-2 w-full md:w-1/4">
-          <label className="text-xs text-gray-700">Sex</label>
-          <select
-            className="ring-[1.6px] ring-gray-300 rounded-md text-sm w-full"
-            {...register("sex")}
-          >
-            <option value="">Select...</option>
-            <option value="male">Male</option>
-            <option value="female">Female</option>
-          </select>
-          {errors.sex && (
-            <p className="text-xs text-red-500">
-              {errors.sex.message?.toString()}
-            </p>
+      <div className="flex flex-col gap-2">
+        <label className="text-xs text-gray-700">Parent image</label>
+        <CldUploadWidget
+          uploadPreset="school_management"
+          onSuccess={(result) => {
+            if (typeof result.info !== "string" && result.info?.secure_url) {
+              setImg(result.info.secure_url);
+            }
+          }}
+        >
+          {({ open }) => (
+            <button
+              type="button"
+              onClick={() => open()}
+              className="w-fit rounded-md bg-gray-200 px-4 py-2 text-sm"
+            >
+              Upload image
+            </button>
           )}
-        </div>
-
-        {/* Cloudinary upload */}
-        <div className="flex flex-col gap-2 w-full md:w-1/4 justify-center">
-          <CldUploadWidget
-            uploadPreset="school"
-             onSuccess={(result, { widget }) => {
-            setImg(result.info);
-            widget.close();
-            }}
-          >
-            {({ open }) => (
-              <div
-                className="text-xs text-gray-500 flex items-center gap-2 cursor-pointer"
-                onClick={() => open()}
-              >
-                <Image src="/upload.png" alt="" width={28} height={28} />
-                <span>Upload a photo</span>
-              </div>
-            )}
-          </CldUploadWidget>
-          {errors.img && (
-            <p className="text-xs text-red-500">
-              {errors.img.message?.toString()}
-            </p>
-          )}
-        </div>
+        </CldUploadWidget>
+        {img && <p className="text-xs text-green-600">Image uploaded successfully.</p>}
       </div>
-      {state.error === true && (
-        <span className="text-red-500">Something went wrong!</span>
-      )}
-      <button className="bg-blue-400 text-white p-2 rounded-md">
-        {type === "create" ? "Create Parent" : "Update Parent"}
+
+      {message && <p className="text-sm text-red-500">{message}</p>}
+
+      <button
+        type="submit"
+        disabled={isPending}
+        className="rounded-md bg-blue-600 p-2 text-white disabled:opacity-50"
+      >
+        {isPending ? "Saving..." : type === "create" ? "Register Parent" : "Update Parent"}
       </button>
     </form>
   );

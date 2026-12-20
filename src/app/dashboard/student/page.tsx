@@ -16,7 +16,7 @@ const StudentPage = async () => {
   // Fetch classes for this student
   const classItems = await prisma.class.findMany({
     where: {
-      students: { some: { id: userId } },
+      students: { some: { userId } },
     },
   });
 

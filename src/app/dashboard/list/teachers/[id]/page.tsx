@@ -1,3 +1,4 @@
+
 import Announcements from "@/components/Announcements";
 import BigCalendarContainer from "@/components/BigCalendarContainer";
 import FormContainer from "@/components/FormContainer";
@@ -7,23 +8,35 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getServerSession } from "next-auth";
-import { authOptions } from "@/pages/api/auth/[...nextauth]";
+import { authOptions } from "@/lib/authOptions";
 
 interface PageProps {
-  params: { id: string };
-  searchParams?: { [key: string]: string | string[] | undefined };
+  params: Promise<{ id: string }>;
 }
 
 const SingleTeacherPage = async ({ params }: PageProps) => {
-  const { id } = params;
+  const { id } = await params;
 
-  // ✅ Get session with NextAuth
   const session = await getServerSession(authOptions);
   const role = session?.user?.role as string | undefined;
 
-  const teacher = await prisma.teacher.findUnique({
-    where: { id },
+  const teacher = await prisma.teacher.findFirst({
+    where:
+      role === "teacher" && session?.user?.id
+        ? { id, userId: session.user.id }
+        : { id },
     include: {
+      user: {
+        select: {
+          name: true,
+          email: true,
+          username: true,
+          phone: true,
+        },
+      },
+      subjects: {
+        select: { id: true },
+      },
       _count: {
         select: {
           subjects: true,
@@ -44,7 +57,7 @@ const SingleTeacherPage = async ({ params }: PageProps) => {
       <div className="w-full xl:w-2/3">
         {/* Top Section */}
         <div className="flex flex-col lg:flex-row gap-4">
-          {/* Usercard Info */}
+          {/* User Card Info */}
           <div className="bg-myBrown py-6 px-4 rounded-md flex-1 flex gap-4">
             <div className="w-1/3">
               <Image
@@ -55,36 +68,49 @@ const SingleTeacherPage = async ({ params }: PageProps) => {
                 className="w-36 h-36 rounded-full object-cover"
               />
             </div>
+
             <div className="w-2/3 flex flex-col justify-between gap-4">
               <div className="flex items-center gap-4">
                 <h1 className="text-xl font-semibold">
-                  {teacher.name + " " + teacher.surname}
+                  {teacher.user.name} {teacher.surname ?? ""}
                 </h1>
+
                 {role === "admin" && (
-                  <FormContainer table="teacher" type="update" data={teacher} />
+                  <FormContainer
+                    table="teacher"
+                    type="update"
+                    data={teacher}
+                  />
                 )}
               </div>
+
               <p className="text-sm text-gray-500">
                 A mathematics teacher with over 25 years of experience.
               </p>
+
               <div className="flex items-center justify-between gap-2 flex-wrap text-xs font-medium">
                 <div className="w-full md:w-1/3 lg:w-full 2xl:w-1/3 flex items-center gap-2">
                   <Image src="/blood.png" alt="" width={14} height={14} />
-                  <span>{teacher.bloodType}</span>
+                  <span>{teacher.bloodType ?? "Not provided"}</span>
                 </div>
+
                 <div className="w-full md:w-1/3 lg:w-full 2xl:w-1/3 flex items-center gap-2">
                   <Image src="/date.png" alt="" width={14} height={14} />
                   <span>
-                    {new Intl.DateTimeFormat("en-GB").format(teacher.birthday)}
+                    {teacher.birthday
+                      ? new Intl.DateTimeFormat("en-GB").format(teacher.birthday)
+                      : "Not provided"}
                   </span>
                 </div>
+
                 <div className="w-full md:w-1/3 lg:w-full 2xl:w-1/3 flex items-center gap-2">
                   <Image src="/mail.png" alt="" width={14} height={14} />
-                  <span>{teacher.email || "-"}</span>
+                  <span>{teacher.user.email || "-"}</span>
                 </div>
+
                 <div className="w-full md:w-1/3 lg:w-full 2xl:w-1/3 flex items-center gap-2">
                   <Image src="/phone.png" alt="" width={14} height={14} />
-                  <span>{teacher.phone || "-"}</span>
+                  <span>{teacher.phone || teacher.user.phone || "-"}</span>
                 </div>
               </div>
             </div>
@@ -106,6 +132,7 @@ const SingleTeacherPage = async ({ params }: PageProps) => {
                 <span className="text-sm text-gray-400">Attendance</span>
               </div>
             </div>
+
             {/* Subjects Card */}
             <div className="bg-white p-4 rounded-md flex gap-4 w-full md:w-[48%] xl:w-[45%] 2xl:w-[48%]">
               <Image
@@ -122,6 +149,7 @@ const SingleTeacherPage = async ({ params }: PageProps) => {
                 <span className="text-sm text-gray-400">Branches</span>
               </div>
             </div>
+
             {/* Lessons Card */}
             <div className="bg-white p-4 rounded-md flex gap-4 w-full md:w-[48%] xl:w-[45%] 2xl:w-[48%]">
               <Image
@@ -138,6 +166,7 @@ const SingleTeacherPage = async ({ params }: PageProps) => {
                 <span className="text-sm text-gray-400">Lessons</span>
               </div>
             </div>
+
             {/* Classes Card */}
             <div className="bg-white p-4 rounded-md flex gap-4 w-full md:w-[48%] xl:w-[45%] 2xl:w-[48%]">
               <Image
@@ -168,6 +197,7 @@ const SingleTeacherPage = async ({ params }: PageProps) => {
       <div className="w-full xl:w-1/3 flex flex-col gap-4">
         <div className="bg-white p-4 rounded-md">
           <h1 className="text-xl font-semibold">Shortcuts</h1>
+
           <div className="mt-4 flex gap-4 flex-wrap text-xs text-gray-500">
             <Link
               className="p-3 rounded-md bg-myBrown"
@@ -175,24 +205,28 @@ const SingleTeacherPage = async ({ params }: PageProps) => {
             >
               Teacher&apos;s Classes
             </Link>
+
             <Link
               className="p-3 rounded-md bg-myBlue"
               href={`/dashboard/list/students?teacherId=${teacher.id}`}
             >
               Teacher&apos;s Students
             </Link>
+
             <Link
               className="p-3 rounded-md bg-gray-200"
               href={`/dashboard/list/lessons?teacherId=${teacher.id}`}
             >
               Teacher&apos;s Lessons
             </Link>
+
             <Link
               className="p-3 rounded-md bg-secondary"
               href={`/dashboard/list/exams?teacherId=${teacher.id}`}
             >
               Teacher&apos;s Exams
             </Link>
+
             <Link
               className="p-3 rounded-md bg-gray-200"
               href={`/dashboard/list/assignments?teacherId=${teacher.id}`}
@@ -201,6 +235,7 @@ const SingleTeacherPage = async ({ params }: PageProps) => {
             </Link>
           </div>
         </div>
+
         <Performance />
         <Announcements />
       </div>

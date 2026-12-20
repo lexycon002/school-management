@@ -1,34 +1,60 @@
+
 import Announcements from "@/components/Announcements";
 import BigCalendarContainer from "@/components/BigCalendarContainer";
 import prisma from "@/lib/prisma";
+import { getSchoolGradeLabel } from "@/lib/studentRegistrationGrades";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/authOptions";
+
 const ParentPage = async () => {
   const session = await getServerSession(authOptions);
+  const currentUserId = session?.user?.id;
 
-  const currentUserId = session?.user?.id; 
-
-  if (!currentUserId) {
-    return <p className="p-4">Not authenticated.</p>;
+  if (!currentUserId || session?.user?.role !== "parent") {
+    return <p className="p-4">Not authorized.</p>;
   }
 
   const students = await prisma.student.findMany({
     where: {
-      parentId: currentUserId,
+      parents: {
+        some: {
+          userId: currentUserId,
+        },
+      },
+      user: { isActive: true, applicationStatus: "APPROVED" },
+    },
+    include: {
+      user: {
+        select: {
+          name: true,
+        },
+      },
+      grade: {
+        select: { level: true },
+      },
     },
   });
 
   return (
     <div className="flex-1 p-4 flex gap-4 flex-col xl:flex-row">
       {/* LEFT */}
-      <div className="">
+      <div className="w-full xl:w-2/3 flex flex-col gap-4">
         {students.map((student) => (
-          <div className="w-full xl:w-2/3" key={student.id}>
+          <div className="w-full" key={student.id}>
             <div className="h-full bg-white p-4 rounded-md">
               <h1 className="text-xl font-semibold">
-                Schedule ({student.name + " " + student.surname})
+                Schedule ({student.user.name} {student.otherName ?? ""} {student.surname})
               </h1>
-              <BigCalendarContainer type="classId" id={student.classId} />
+
+              {student.classId !== null ? (
+                <BigCalendarContainer type="classId" id={student.classId} />
+              ) : (
+                <p className="text-sm text-gray-600">
+                  Class allocation is pending for{" "}
+                  {getSchoolGradeLabel(student.grade.level) ??
+                    `Unsupported level ${student.grade.level}`}.
+                </p>
+              )}
             </div>
           </div>
         ))}
