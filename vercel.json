@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "email-notification-worker": {
+      "schedule": "*/15 * * * *",
+      "timezone": "Africa/Lagos",
+      "jitter": 15,
+      "path": "/api/internal/email-worker",
+      "requestMethod": "POST"
+    }
+  }
+}
