@@ -1,11 +1,24 @@
-// app/components/NavbarWrapper.tsx
-import { getServerSession } from "next-auth"
+"use client";
+
+import { useSession } from "next-auth/react";
 import Navbar from "./Navbar"
-import { authOptions } from "@/lib/authOptions"
+import type { AdminReviewCounts } from "@/lib/dashboardNavigation";
 
+type NavbarWrapperProps = {
+  pendingReviewCounts: AdminReviewCounts | null;
+  onMobileMenuToggle: () => void;
+};
 
-
-export default async function NavbarWrapper() {
-  const session = await getServerSession(authOptions)
-  return <Navbar session={session} />
+export default function NavbarWrapper({
+  pendingReviewCounts,
+  onMobileMenuToggle,
+}: NavbarWrapperProps) {
+  const { data: session } = useSession();
+  return (
+    <Navbar
+      session={session}
+      pendingReviewCounts={pendingReviewCounts}
+      onMobileMenuToggle={onMobileMenuToggle}
+    />
+  );
 }

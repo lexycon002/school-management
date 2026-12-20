@@ -9,6 +9,7 @@ import Image from "next/image";
 
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/authOptions";
+import { teacherAssignedClassScope } from "@/lib/authorization";
 
 type EventList = Event & { class: Class };
 
@@ -25,7 +26,7 @@ const EventListPage = async ({ searchParams }: PageProps) => {
     Object.entries(resolvedParams).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v])
   ) as { [key: string]: string | undefined };
 
-  const session = (await getServerSession(authOptions)) as any;
+  const session = await getServerSession(authOptions);
   const role = session?.user?.role;
   const currentUserId = session?.user?.id;
 
@@ -95,18 +96,42 @@ const EventListPage = async ({ searchParams }: PageProps) => {
   }
 
   // ROLE CONDITIONS
-  const roleConditions = {
-    teacher: { lessons: { some: { teacherId: currentUserId! } } },
-    student: { students: { some: { id: currentUserId! } } },
-    parent: { students: { some: { parentId: currentUserId! } } },
-  };
+  let classScope: Prisma.ClassWhereInput | undefined;
 
-  query.OR = [
-    { classId: null },
-    {
-      class: roleConditions[role as keyof typeof roleConditions] || {},
-    },
-  ];
+  if (currentUserId) {
+    switch (role) {
+      case "teacher":
+        classScope = teacherAssignedClassScope(currentUserId);
+        break;
+      case "student":
+        classScope = {
+          students: {
+            some: {
+              userId: currentUserId,
+              user: { isActive: true, applicationStatus: "APPROVED" },
+            },
+          },
+        };
+        break;
+      case "parent":
+        classScope = {
+          students: {
+            some: {
+              parents: { some: { userId: currentUserId } },
+              user: { isActive: true, applicationStatus: "APPROVED" },
+            },
+          },
+        };
+        break;
+    }
+  }
+
+  if (role !== "admin") {
+    query.OR = [
+      { classId: null },
+      ...(classScope ? [{ class: classScope }] : []),
+    ];
+  }
 
   const [data, count] = await prisma.$transaction([
     prisma.event.findMany({

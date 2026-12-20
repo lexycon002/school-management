@@ -1,185 +1,234 @@
 "use client";
 
-import {z} from "zod";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import InputField from "../InputField";
-import Image from "next/image";
+import { useMemo, useState, useTransition, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "react-toastify";
+import {
+  createAssessmentResult,
+  type ResultEntryOptions,
+} from "@/lib/assessmentResultActions";
+import {
+  getGradeBandForScore,
+  validateGradingBands,
+} from "@/lib/assessmentGradingRules";
 
+export default function ResultForm({
+  options,
+}: {
+  options: ResultEntryOptions;
+}) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const [assessmentValue, setAssessmentValue] = useState("");
+  const [studentId, setStudentId] = useState("");
+  const [sessionId, setSessionId] = useState("");
+  const [score, setScore] = useState("");
+  const [error, setError] = useState("");
 
-const schema = z.object({
-  username: z.string().min(4, { message: "Username must be at least 4 characters long" })
-  .max(20, { message: "Username must not exceed 20 characters" }),
-  email: z.string().email({ message: "Invalid email address"}),
-  password: z.string().min(6, { message: "Password must be at least 6 characters long" }),
-  confirmPassword: z.string().min(6, { message: "Confirm Password must be at least 6 characters long" }),
-  firstName: z.string().min(1, { message: "First name is required" }),
-  lastName: z.string().min(1, { message: "Last name is required" }),
-  phone: z.string().min(1, { message: "Phone number is required" }),
-  bloodType: z.string().min(1, { message: "Blood type is required" }),
-  address: z.string().min(1, { message: "Address is required" }),
-  birthday: z.date({ message: "Birthday is required" }),
-  sex: z.enum(["male", "Female"],{message: "Sex is required"}),
-  img: z.instanceof(File, { message: "Image is required" }),
-});
+  const [assessmentType, assessmentId] = assessmentValue.split(":");
+  const assessment = options.assessments.find(
+    (item) =>
+      item.type === assessmentType && String(item.id) === assessmentId
+  );
+  const eligibleStudents = assessment
+    ? options.students.filter((student) => student.classId === assessment.classId)
+    : [];
+  const eligibleSessions = assessment
+    ? options.sessions.filter(
+        (session) =>
+          assessment.assessmentDate >= session.startDate &&
+          assessment.assessmentDate <= session.endDate &&
+          session.gradingScale?.isActive &&
+          validateGradingBands(
+            session.gradingScale.bands,
+            session.gradingScale.maximumScore,
+            true
+          ).valid
+      )
+    : [];
+  const selectedSession = options.sessions.find(
+    (session) => session.id === sessionId
+  );
+  const selectedScale = selectedSession?.gradingScale;
+  const previewBand = useMemo(() => {
+    if (!selectedScale || score === "" || !Number.isInteger(Number(score))) {
+      return null;
+    }
+    return getGradeBandForScore(Number(score), selectedScale.bands);
+  }, [score, selectedScale]);
 
-type Inputs = z.infer<typeof schema>;
-
-const ResultForm = ({
-  type, data,
-} : {
-  type: "create" | "update";
-  data?: any;
-
-} ) => {
-  const {
-    register,
-    handleSubmit,
-    formState: { errors },
-  } = useForm<Inputs>({
-    resolver: zodResolver(schema),
-  });
-
-  const onSubmit = handleSubmit(data => {
-    console.log("Form submitted with data:", data);
-  });
-
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!assessment || !studentId || !sessionId || score === "") {
+      setError("Select an assessment, student, session, and score.");
+      return;
+    }
+    setError("");
+    startTransition(async () => {
+      try {
+        const result = await createAssessmentResult({
+          assessmentType: assessment.type,
+          assessmentId: assessment.id,
+          studentId,
+          academicSessionId: sessionId,
+          score,
+        });
+        if (!result.success) {
+          setError(result.error ?? "The result could not be recorded.");
+          return;
+        }
+        toast.success("Result recorded and published.");
+        setAssessmentValue("");
+        setStudentId("");
+        setSessionId("");
+        setScore("");
+        router.refresh();
+      } catch {
+        setError("The result could not be recorded. Please try again.");
+      }
+    });
+  };
 
   return (
-    <form className="p-4 flex flex-col gap-4" onSubmit={onSubmit}>
-      <h1 className="text-xl font-semibold"> Create a new student</h1>
-      <span className="text-sm text-gray-500">Personal Information:</span>
-      <div className="flex justify-between flex-wrap gap-4">
-      <InputField
-        label="Username"
-        type="text"
-        register={register}
-        error={errors.username}
-        name="username"
-        defaultValue={data?.username}
-      />
-      <InputField
-        label="Email"
-        type="email"
-        register={register}
-        error={errors.email}
-        name="email"
-        defaultValue={data?.email}
-      />
-      <InputField
-        label="Password"
-        type="password"
-        register={register}
-        error={errors.password}
-        name="password"
-        defaultValue={data?.password}
-      />
+    <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div>
+        <h2 className="text-lg font-semibold text-slate-900">Record a result</h2>
+        <p className="mt-1 text-sm text-slate-600">
+          Saving publishes the result immediately. A valid grading scale assigned to the selected academic session is required.
+        </p>
       </div>
+      {options.assessments.length === 0 || options.students.length === 0 ? (
+        <p role="status" className="mt-4 rounded-lg bg-amber-50 p-4 text-sm text-amber-900">
+          A result cannot be recorded until there are eligible students with class assignments and an assessment for your account.
+        </p>
+      ) : (
+        <form
+          onSubmit={submit}
+          className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4"
+        >
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700">
+            Exam or assignment
+            <select
+              value={assessmentValue}
+              onChange={(event) => {
+                setAssessmentValue(event.target.value);
+                setStudentId("");
+                setSessionId("");
+                setScore("");
+              }}
+              required
+              disabled={isPending}
+              className="min-h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm font-normal"
+            >
+              <option value="">Select assessment</option>
+              {options.assessments.map((item) => (
+                <option key={`${item.type}:${item.id}`} value={`${item.type}:${item.id}`}>
+                  {item.type === "EXAM" ? "Exam" : "Assignment"}: {item.title} · {item.className} · {item.assessmentDate}
+                </option>
+              ))}
+            </select>
+          </label>
 
-      <span className="text-xs text-gray-400 font-medium">Personal information</span>
-      <div className="flex justify-between flex-wrap gap-4">
-        <InputField
-          label="First Name"
-          type="text"
-          register={register}
-          error={errors.firstName}
-          name="firstName"
-          defaultValue={data?.firstName}
-        />
-        <InputField
-          label="Last Name"
-          type="text"
-          register={register}
-          error={errors.lastName}
-          name="lastName"
-          defaultValue={data?.lastName}
-        />
-      <InputField
-        label="Phone"
-        type="text"
-        register={register}
-        error={errors.phone}
-        name="phone"
-        defaultValue={data?.phone}
-      />
-      <InputField
-        label="Address"
-        type="text"
-        register={register}
-        error={errors.address}
-        name="address"
-        defaultValue={data?.address}
-      />
-      <InputField
-        label="Birthday"
-        type="date"
-        register={register}
-        error={errors.birthday}
-        name="birthday"
-        defaultValue={data?.birthday}
-      />
-      <InputField
-        label="Last Name"
-        type="text"
-        register={register}
-        error={errors.lastName}
-        name="lastName"
-        defaultValue={data?.lastName}
-      />
-      <InputField
-        label="Phone"
-        type="text"
-        register={register}
-        error={errors.phone}
-        name="phone"
-        defaultValue={data?.phone}
-      />
-      <InputField
-        label="Address"
-        type="text"
-        register={register}
-        error={errors.address}
-        name="address"
-        defaultValue={data?.address}
-      />
-      <InputField
-        label="Birthday"
-        type="date"
-        register={register}
-        error={errors.birthday}
-        name="birthday"
-        defaultValue={data?.birthday}
-      />
-      
-   <div className="flex flex-col gap-2 w-full md:w-1/4">
-        <label className="text-xs text-gray-700">Sex</label>
-        <select className={`ring-[1.6px] ring-gray-300 rounded-md text-sm w-full`} {...register("sex")} defaultValue={data?.sex}>
-          <option value="male">Male</option>
-          <option value="female">Female</option>
-        </select>
-        {errors.sex && (
-          <p className="text-xs text-red-500">
-            {errors.sex.message?.toString()}
-          </p>
-        )}
-      </div> 
-   <div className="flex flex-col gap-2 w-full md:w-1/4 justify-center">
-        <label className="text-xs text-gray-700 flex items-center gap-2 cursor-pointer" htmlFor="img">
-          <Image src="/upload.png" alt="upload file" width={25} height={25} />
-          <span>Upload a photo </span>
-        </label>
-      <input type="file" id="img" {...register("img")} className="hidden"/>
-        {errors.img?.message && (
-          <p className="text-xs text-red-500">
-            {errors.img.message?.toString()}
-          </p>
-        )}
-        </div>
-      </div>
-      <button className="bg-secondary text-white p-2 rounded-md">{type === "create" ? "Create" : "Update"} Result</button>
-    </form>
-  )
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700">
+            Student
+            <select
+              value={studentId}
+              onChange={(event) => setStudentId(event.target.value)}
+              required
+              disabled={isPending || !assessment}
+              className="min-h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm font-normal"
+            >
+              <option value="">Select student</option>
+              {eligibleStudents.map((student) => (
+                <option key={student.id} value={student.id}>
+                  {student.name}
+                </option>
+              ))}
+            </select>
+            {assessment && eligibleStudents.length === 0 && (
+              <span className="text-xs text-amber-800">
+                No eligible students are assigned to this assessment&apos;s class.
+              </span>
+            )}
+          </label>
+
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700">
+            Academic session
+            <select
+              value={sessionId}
+              onChange={(event) => {
+                setSessionId(event.target.value);
+                setScore("");
+              }}
+              required
+              disabled={isPending || !assessment}
+              className="min-h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm font-normal"
+            >
+              <option value="">Select session</option>
+              {eligibleSessions.map((session) => (
+                <option key={session.id} value={session.id}>
+                  {session.name} · {session.gradingScale?.name}
+                </option>
+              ))}
+            </select>
+            {assessment && eligibleSessions.length === 0 && (
+              <span className="text-xs text-amber-800">
+                No session covering this assessment date has a valid active grading scale.
+              </span>
+            )}
+          </label>
+
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700">
+            Score
+            <input
+              type="number"
+              min={0}
+              max={selectedScale?.maximumScore}
+              step={1}
+              value={score}
+              onChange={(event) => setScore(event.target.value)}
+              required
+              disabled={isPending || !selectedScale}
+              className="min-h-10 rounded-lg border border-slate-200 px-3 text-sm font-normal"
+            />
+            {selectedScale && (
+              <span className="text-xs text-slate-500">
+                Whole-number score, from 0 to {selectedScale.maximumScore}.
+              </span>
+            )}
+          </label>
+
+          {score !== "" && selectedScale && (
+            <p
+              role="status"
+              className="rounded-lg bg-sky-50 p-3 text-sm text-sky-900 md:col-span-2 xl:col-span-4"
+            >
+              {previewBand
+                ? `Preview: ${previewBand.code} — ${previewBand.interpretation}`
+                : "This score is not covered by the selected grading scale."}
+            </p>
+          )}
+          {error && (
+            <p role="alert" className="text-sm text-red-700 md:col-span-2 xl:col-span-4">
+              {error}
+            </p>
+          )}
+          <button
+            type="submit"
+            disabled={
+              isPending ||
+              !assessment ||
+              !studentId ||
+              !sessionId ||
+              !score ||
+              !previewBand
+            }
+            className="rounded-lg bg-sky-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50 md:col-span-2 xl:col-span-4 xl:justify-self-start"
+          >
+            {isPending ? "Saving result..." : "Save and publish result"}
+          </button>
+        </form>
+      )}
+    </section>
+  );
 }
-
-export default ResultForm;
-

@@ -1,9 +1,7 @@
 "use client";
-import Image from "next/image";
 import {
   RadialBarChart,
   RadialBar,
-  Legend,
   ResponsiveContainer,
 } from "recharts";
 
@@ -11,42 +9,31 @@ import {
 const CountChart = ({ boys, girls }: { boys: number; girls: number }) => {
   const data = [
     {
-      name: "Total",
-      count: boys+girls,
-      fill: "white",
-    },
-    {
       name: "Girls",
       count: girls,
-      fill: "#219ebc",
+      fill: "#14b8a6",
     },
     {
       name: "Boys",
       count: boys,
-      fill: "#e09f3e",
+      fill: "#0284c7",
     },
   ];
+
   return (
-    <div className="relative w-full h-[75%]">
-      <ResponsiveContainer>
+    <div className="h-64 min-w-0">
+      <ResponsiveContainer width="100%" height="100%">
         <RadialBarChart
           cx="50%"
           cy="50%"
-          innerRadius="40%"
+          innerRadius="35%"
           outerRadius="100%"
-          barSize={32}
+          barSize={28}
           data={data}
         >
-          <RadialBar background dataKey="count" />
+          <RadialBar background dataKey="count" cornerRadius={8} />
         </RadialBarChart>
       </ResponsiveContainer>
-      {/* <Image
-        src="/maleFemale.png"
-        alt=""
-        width={50}
-        height={50}
-        className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
-      /> */}
     </div>
   );
 };

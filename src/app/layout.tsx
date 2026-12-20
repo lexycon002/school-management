@@ -9,7 +9,7 @@ const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: "School Management Dashboard",
-  description: "Software laboratory practical",
+  description: "Federal Governement College, Ijanikin School Management Dashboard",
 };
 
 export default function RootLayout({
@@ -19,7 +19,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className={inter.className}>
+      <body suppressHydrationWarning className={inter.className}>
         <Providers>
           {children}
         </Providers>

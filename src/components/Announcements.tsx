@@ -1,6 +1,9 @@
 import { authOptions } from "@/lib/authOptions"
 import prisma from "@/lib/prisma"
 import { getServerSession } from "next-auth"    
+import { Prisma } from "@prisma/client"
+import { teacherAssignedClassScope } from "@/lib/authorization";
+import Link from "next/link";
 `import { authOptions } from "@/lib/authOptions"`
 
 const Announcements = async () => {     
@@ -8,31 +11,61 @@ const Announcements = async () => {
   const userId = session?.user?.id
   const role = session?.user?.role
 
-  // Conditions per role
-  const roleConditions = {
-    teacher: { lessons: { some: { teacherId: userId! } } },
-    student: { students: { some: { id: userId! } } },
-    parent: { students: { some: { parentId: userId! } } },
+  let classScope: Prisma.ClassWhereInput | undefined
+
+  if (userId) {
+    switch (role) {
+      case "teacher":
+        classScope = teacherAssignedClassScope(userId)
+        break
+      case "student":
+        classScope = {
+          students: {
+            some: {
+              userId,
+              user: { isActive: true, applicationStatus: "APPROVED" },
+            },
+          },
+        }
+        break
+      case "parent":
+        classScope = {
+          students: {
+            some: {
+              parents: { some: { userId } },
+              user: { isActive: true, applicationStatus: "APPROVED" },
+            },
+          },
+        }
+        break
+    }
+  }
+
+  const where: Prisma.AnnouncementWhereInput = {}
+
+  if (role !== "admin") {
+    where.OR = [
+      { classId: null },
+      ...(classScope ? [{ class: classScope }] : []),
+    ]
   }
 
   const data = await prisma.announcement.findMany({
     take: 3,
     orderBy: { date: "desc" },
-    where: {
-      ...(role !== "admin" && {
-        OR: [
-          { classId: null },
-          { class: roleConditions[role as keyof typeof roleConditions] || {} },
-        ],
-      }),
-    },
+    where,
   })
 
   return (
-    <div className="bg-white p-4 rounded-md">
+    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">Announcements</h1>
-        <span className="text-xs text-gray-400">View All</span>
+        <Link
+          href="/dashboard/list/announcements"
+          className="text-sm font-medium text-sky-700 hover:text-sky-900"
+        >
+          View all
+        </Link>
       </div>
       <div className="flex flex-col gap-4 mt-4">
         {data[0] && (
@@ -69,7 +102,7 @@ const Announcements = async () => {
           </div>
         )}
       </div>
-    </div>
+    </section>
   )
 }
 

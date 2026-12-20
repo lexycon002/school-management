@@ -1,3 +1,4 @@
+
 import FormContainer from "@/components/FormContainer";
 import Pagination from "@/components/Pagination";
 import Table from "@/components/Table";
@@ -14,7 +15,11 @@ type ExamList = Exam & {
   lesson: {
     subject: Subject;
     class: Class;
-    teacher: Teacher;
+    teacher: Teacher & {
+      user: {
+        name: string;
+      };
+    };
   };
 };
 
@@ -23,23 +28,32 @@ interface PageProps {
 }
 
 const ExamListPage = async ({ searchParams }: PageProps) => {
-  // ✅ Always await searchParams
   const resolvedParams = (await searchParams) || {};
 
-  // ✅ Normalize string[] → string
   const filteredParams = Object.fromEntries(
-    Object.entries(resolvedParams).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v])
+    Object.entries(resolvedParams).map(([k, v]) => [
+      k,
+      Array.isArray(v) ? v[0] : v,
+    ])
   ) as { [key: string]: string | undefined };
 
-  const session = (await getServerSession(authOptions)) as any;
+  const session = await getServerSession(authOptions);
   const role = session?.user?.role;
   const currentUserId = session?.user?.id;
 
   const columns = [
     { header: "Subject Name", accessor: "name" },
     { header: "Class", accessor: "class" },
-    { header: "Teacher", accessor: "teacher", className: "hidden md:table-cell" },
-    { header: "Date", accessor: "date", className: "hidden md:table-cell" },
+    {
+      header: "Teacher",
+      accessor: "teacher",
+      className: "hidden md:table-cell",
+    },
+    {
+      header: "Date",
+      accessor: "date",
+      className: "hidden md:table-cell",
+    },
     ...(role === "admin" || role === "teacher"
       ? [{ header: "Actions", accessor: "action" }]
       : []),
@@ -50,14 +64,20 @@ const ExamListPage = async ({ searchParams }: PageProps) => {
       key={item.id}
       className="border-b border-gray-200 even:bg-slate-50 text-sm hover:bg-secondary"
     >
-      <td className="flex items-center gap-4 p-4">{item.lesson.subject.name}</td>
-      <td>{item.lesson.class.name}</td>
-      <td className="hidden md:table-cell">
-        {item.lesson.teacher.name + " " + item.lesson.teacher.surname}
+      <td className="flex items-center gap-4 p-4">
+        {item.lesson.subject.name}
       </td>
+
+      <td>{item.lesson.class.name}</td>
+
+      <td className="hidden md:table-cell">
+        {item.lesson.teacher.user.name} {item.lesson.teacher.surname ?? ""}
+      </td>
+
       <td className="hidden md:table-cell">
         {new Intl.DateTimeFormat("en-US").format(item.startTime)}
       </td>
+
       <td>
         <div className="flex items-center gap-2">
           {(role === "admin" || role === "teacher") && (
@@ -74,43 +94,75 @@ const ExamListPage = async ({ searchParams }: PageProps) => {
   const { page, ...queryParams } = filteredParams;
   const p = page ? parseInt(page) : 1;
 
-  // URL PARAMS CONDITION
-  const query: Prisma.ExamWhereInput = { lesson: {} };
 
-  for (const [key, value] of Object.entries(queryParams)) {
-    if (value !== undefined) {
-      if (!query.lesson) query.lesson = {};
-      switch (key) {
-        case "classId":
-          (query.lesson as any).classId = parseInt(value);
-          break;
-        case "teacherId":
-          (query.lesson as any).teacherId = value;
-          break;
-        case "search":
-          (query.lesson as any).subject = {
-            name: { contains: value, mode: "insensitive" },
-          };
-          break;
-      }
+// Build lesson filters separately
+const lessonQuery: Prisma.LessonWhereInput = {};
+
+for (const [key, value] of Object.entries(queryParams)) {
+  if (value !== undefined) {
+    switch (key) {
+      case "classId":
+        lessonQuery.classId = parseInt(value);
+        break;
+
+      case "teacherId":
+        lessonQuery.teacherId = value;
+        break;
+
+      case "search":
+        lessonQuery.subject = {
+          name: {
+            contains: value,
+            mode: "insensitive",
+          },
+        };
+        break;
+
+      default:
+        break;
     }
   }
+}
 
-  // ROLE CONDITIONS
-  if (!query.lesson) query.lesson = {};
-  switch (role) {
-    case "admin":
-      break;
-    case "teacher":
-      (query.lesson as any).teacherId = currentUserId!;
-      break;
-    case "student":
-      (query.lesson as any).class = { students: { some: { id: currentUserId! } } };
-      break;
-    case "parent":
-      (query.lesson as any).class = { students: { some: { parentId: currentUserId! } } };
-      break;
-  }
+// ROLE CONDITIONS
+switch (role) {
+  case "teacher":
+    lessonQuery.teacher = {
+      userId: currentUserId!,
+    };
+    break;
+
+  case "student":
+    lessonQuery.class = {
+      students: {
+        some: {
+          userId: currentUserId!,
+        },
+      },
+    };
+    break;
+
+  case "parent":
+    lessonQuery.class = {
+      students: {
+        some: {
+          parents: { some: { userId: currentUserId ?? "" } },
+          user: { isActive: true, applicationStatus: "APPROVED" },
+        },
+      },
+    };
+    break;
+
+  default:
+    break;
+}
+
+// Final exam query
+const query: Prisma.ExamWhereInput = {
+  lesson: {
+    is: lessonQuery,
+  },
+};
 
   const [data, count] = await prisma.$transaction([
     prisma.exam.findMany({
@@ -118,32 +170,51 @@ const ExamListPage = async ({ searchParams }: PageProps) => {
       include: {
         lesson: {
           select: {
-            subject: { select: { name: true } },
-            teacher: { select: { name: true, surname: true } },
-            class: { select: { name: true } },
+            subject: {
+              select: { name: true },
+            },
+            teacher: {
+              include: {
+                user: {
+                  select: { name: true },
+                },
+              },
+            },
+            class: {
+              select: { name: true },
+            },
           },
         },
       },
       take: ITEM_PER_PAGE,
       skip: ITEM_PER_PAGE * (p - 1),
     }),
-    prisma.exam.count({ where: query }),
+
+    prisma.exam.count({
+      where: query,
+    }),
   ]);
 
   return (
     <div className="bg-white p-4 rounded-md flex-1 m-4 mt-0">
       {/* TOP */}
       <div className="flex items-center justify-between">
-        <h1 className="hidden md:block text-lg font-semibold">All Exams</h1>
+        <h1 className="hidden md:block text-lg font-semibold">
+          All Exams
+        </h1>
+
         <div className="flex flex-col md:flex-row items-center gap-4 w-full md:w-auto">
           <TableSearch />
+
           <div className="flex items-center gap-4 self-end">
             <button className="w-8 h-8 flex items-center justify-center rounded-full bg-myBrown">
               <Image src="/filter.png" alt="" width={14} height={14} />
             </button>
+
             <button className="w-8 h-8 flex items-center justify-center rounded-full bg-myBrown">
               <Image src="/sort.png" alt="" width={14} height={14} />
             </button>
+
             {(role === "admin" || role === "teacher") && (
               <FormContainer table="exam" type="create" />
             )}

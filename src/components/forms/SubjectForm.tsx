@@ -1,127 +1,116 @@
 "use client";
-import { zodResolver } from "@hookform/resolvers/zod";
+
+import { useState, useTransition, type Dispatch, type SetStateAction } from "react";
+import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+
+import InputField from "@/components/InputField";
 import {
   createSubjectSchema,
   updateSubjectSchema,
-  CreateSubjectSchema,
-  UpdateSubjectSchema,
 } from "@/lib/formValidationSchemas";
+
 import { createSubject, updateSubject } from "@/lib/actions";
-import React, { Dispatch, SetStateAction, useEffect, useState } from "react";
-import { toast } from "react-toastify";
-import { useRouter } from "next/navigation";
-import InputField from "../InputField";
+import type { FormRelatedData, SubjectFormData } from "./formTypes";
 
-interface SubjectFormProps {
+type Props = {
   type: "create" | "update";
-  data?: any;
-  setOpen: Dispatch<SetStateAction<boolean>>;
-  relatedData?: { teachers: { id: string; name: string; surname: string }[] };
-}
+  data?: SubjectFormData;
+  setOpen?: Dispatch<SetStateAction<boolean>>;
+  relatedData?: FormRelatedData;
+};
 
-const SubjectForm = ({ type, data, setOpen, relatedData }: SubjectFormProps) => {
+const schema = z.union([updateSubjectSchema, createSubjectSchema]);
+
+const SubjectForm = ({ type, data, setOpen, relatedData }: Props) => {
   const router = useRouter();
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(false);
+  const [isPending, startTransition] = useTransition();
+  const [message, setMessage] = useState("");
 
-  // schema + type depending on mode
-  const schema = type === "create" ? createSubjectSchema : updateSubjectSchema;
-  type SchemaType = typeof schema extends typeof createSubjectSchema
-    ? CreateSubjectSchema
-    : UpdateSubjectSchema;
-
-  // react-hook-form
+  const teachers = relatedData?.teachers ?? [];
   const {
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<SchemaType>({
+  } = useForm<z.input<typeof schema>, unknown, z.output<typeof schema>>({
     resolver: zodResolver(schema),
     defaultValues: {
-      name: data?.name || "",
-      teachers: data?.teachers?.map((t: any) => t.id) || [],
       ...(type === "update" ? { id: data?.id } : {}),
-    } as any,
+      name: data?.name ?? "",
+      teachers: data?.teachers.map((teacher) => teacher.id) ?? [],
+    },
   });
 
-  // ✅ submit handler
-  const onSubmit = handleSubmit(async (formData) => {
-    const teachers = Array.isArray(formData.teachers)
-      ? formData.teachers
-      : [formData.teachers];
+  const onSubmit = (values: z.output<typeof schema>) => {
+    setMessage("");
 
-    setLoading(true);
-    setError(false);
+    startTransition(async () => {
+      const result =
+        type === "create"
+          ? await createSubject(createSubjectSchema.parse(values))
+          : await updateSubject(
+              updateSubjectSchema.parse({ ...values, id: data?.id }),
+            );
 
-    try {
-      if (type === "create") {
-        await createSubject({ ...formData, teachers });
-        toast("Subject created successfully!");
+      if (result.success) {
+        setOpen?.(false);
+        router.refresh();
       } else {
-        await updateSubject({ ...formData, teachers, id: data?.id });
-        toast("Subject updated successfully!");
+        setMessage("Unable to save subject. Please try again.");
       }
-      setOpen(false);
-      router.refresh();
-    } catch (err) {
-      console.error(err);
-      setError(true);
-      toast.error("Something went wrong!");
-    } finally {
-      setLoading(false);
-    }
-  });
+    });
+  };
 
   return (
-    <form className="flex flex-col gap-6" onSubmit={onSubmit}>
+    <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4">
+      {type === "update" && (
+        <input type="hidden" {...register("id")} />
+      )}
+      <h2 className="text-lg font-semibold">
+        {type === "create" ? "Create Subject" : "Update Subject"}
+      </h2>
+
       <InputField
-        label="Subject Name"
+        label="Subject name"
         name="name"
         register={register}
         error={errors.name}
+        defaultValue={data?.name}
       />
 
-      {/* hidden id for update */}
-      {type === "update" && (
-        <InputField label="ID" name="id" register={register} type="hidden" />
-      )}
-
-      <div className="flex flex-col gap-2 w-full md:w-1/3">
-        <label className="text-xs text-gray-500">Teachers</label>
+      <div className="flex flex-col gap-2">
+        <label className="text-xs text-gray-700">Teachers</label>
         <select
           multiple
-          className="ring-[1.5px] ring-gray-300 p-2 rounded-md text-sm w-full"
           {...register("teachers")}
-          defaultValue={data?.teachers?.map((t: any) => t.id)}
+          className="w-full rounded-md border border-gray-300 p-2 text-sm min-h-32"
         >
-          {relatedData?.teachers?.map((teacher) => (
-            <option value={teacher.id} key={teacher.id}>
-              {teacher.name} {teacher.surname}
+          {teachers.map((teacher) => (
+            <option key={teacher.id} value={teacher.id}>
+              {teacher.name}
             </option>
           ))}
         </select>
-        {errors.teachers?.message && (
-          <p className="text-xs text-red-500">{errors.teachers.message.toString()}</p>
+        {errors.teachers && (
+          <p className="text-xs text-red-500">
+            {String(errors.teachers.message)}
+          </p>
         )}
+        <p className="text-xs text-gray-500">
+          Hold Ctrl (Windows) or Command (Mac) to select multiple teachers.
+        </p>
       </div>
 
-      {error && <span className="text-red-500">Something went wrong!</span>}
+      {message && <p className="text-sm text-red-500">{message}</p>}
 
       <button
         type="submit"
-        disabled={loading}
-        className={`bg-blue-500 text-white p-2 rounded-md ${
-          loading ? "opacity-50 cursor-not-allowed" : ""
-        }`}
+        disabled={isPending}
+        className="rounded-md bg-blue-600 p-2 text-white disabled:opacity-50"
       >
-        {loading
-          ? type === "create"
-            ? "Creating..."
-            : "Updating..."
-          : type === "create"
-          ? "Create Subject"
-          : "Update Subject"}
+        {isPending ? "Saving..." : type === "create" ? "Create" : "Update"}
       </button>
     </form>
   );
