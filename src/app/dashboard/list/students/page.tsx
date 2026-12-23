@@ -14,7 +14,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/authOptions";
 
 type StudentList = Student & {
-  class: Class;
+  class: Class | null;
   user: {
     name: string;
     username: string;
@@ -153,13 +153,17 @@ const StudentListPage = async ({
           <h3 className="font-semibold">
             {item.user.name} {item.otherName ?? ""} {item.surname}
           </h3>
-          <p className="text-xs text-gray-500">{item.class.name}</p>
+          <p className="text-xs text-gray-500">
+            {item.class?.name ?? "Not assigned"}
+          </p>
         </div>
       </td>
 
       <td className="hidden md:table-cell">{item.user.username}</td>
 
-      <td className="hidden md:table-cell">{item.class.name[0]}</td>
+      <td className="hidden md:table-cell">
+        {item.class?.name?.[0] ?? "—"}
+      </td>
 
       <td className="hidden md:table-cell">{item.phone}</td>
 
