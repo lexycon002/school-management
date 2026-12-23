@@ -7,6 +7,29 @@ export type BrevoRecipient = {
   name?: string | null;
 };
 
+const preSubmissionNetworkErrorCodes = new Set([
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
+function isKnownPreSubmissionFailure(error: unknown): boolean {
+  if (
+    typeof error !== "object" ||
+    error === null ||
+    !("cause" in error) ||
+    typeof error.cause !== "object" ||
+    error.cause === null ||
+    !("code" in error.cause) ||
+    typeof error.cause.code !== "string"
+  ) {
+    return false;
+  }
+
+  return preSubmissionNetworkErrorCodes.has(error.cause.code);
+}
+
 export async function sendTransactionalEmail(
   recipient: BrevoRecipient,
   email: RenderedEmail
@@ -38,26 +61,43 @@ export async function sendTransactionalEmail(
         }),
         signal: controller.signal,
       });
-    } catch {
+    } catch (error) {
+      if (isKnownPreSubmissionFailure(error)) {
+        throw new EmailDeliveryError(
+          "The connection to Brevo failed before the request was submitted.",
+          true,
+          true
+        );
+      }
+
       throw new EmailDeliveryError(
-        "Brevo could not be reached.",
-        true,
+        "The Brevo request outcome is unknown after a network error. Manual review is required before retrying.",
+        false,
         true
       );
     }
 
     if (!response.ok) {
-      const retryable =
-        response.status === 408 ||
-        response.status === 425 ||
-        response.status === 429 ||
-        response.status >= 500;
-      const manualRetryable =
-        retryable || response.status === 401 || response.status === 403;
+      if (response.status === 425 || response.status === 429) {
+        throw new EmailDeliveryError(
+          `Brevo rejected the email request (HTTP ${response.status}).`,
+          true,
+          true
+        );
+      }
+
+      if (response.status === 408 || response.status >= 500) {
+        throw new EmailDeliveryError(
+          `Brevo returned HTTP ${response.status}; provider acceptance is unknown. Manual review is required before retrying.`,
+          false,
+          true
+        );
+      }
+
       throw new EmailDeliveryError(
         `Brevo rejected the email request (HTTP ${response.status}).`,
-        retryable,
-        manualRetryable
+        false,
+        response.status === 401 || response.status === 403
       );
     }
 
@@ -68,7 +108,7 @@ export async function sendTransactionalEmail(
       throw new EmailDeliveryError(
         "Brevo accepted the request without a readable message ID; delivery status is unconfirmed.",
         false,
-        false
+        true
       );
     }
 
@@ -82,7 +122,7 @@ export async function sendTransactionalEmail(
       throw new EmailDeliveryError(
         "Brevo accepted the request without a message ID; delivery status is unconfirmed.",
         false,
-        false
+        true
       );
     }
 

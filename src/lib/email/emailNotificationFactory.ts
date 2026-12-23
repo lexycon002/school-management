@@ -35,7 +35,7 @@ export function buildStudentApplicationReceivedEmails(input: {
   firstName: string;
   surname: string;
   otherName?: string | null;
-  admissionNumber: string;
+  applicationReference: string;
   gradeLevel: number;
 }): EnqueueEmailInput[] {
   const name = studentName(input.firstName, input.surname, input.otherName);
@@ -52,7 +52,10 @@ export function buildStudentApplicationReceivedEmails(input: {
       subject:
         "Student Application Received – Federal Government College, Ijanikin",
       templateId: "student-application-received",
-      payload: { studentName: name },
+      payload: {
+        studentName: name,
+        applicationReference: input.applicationReference,
+      },
       idempotencyKey: `student-application-received:${input.userId}`,
       relatedEntityId: input.userId,
     },
@@ -71,7 +74,7 @@ export function buildStudentApplicationReceivedEmails(input: {
       templateId: "student-application-admin",
       payload: {
         studentName: name,
-        applicationReference: input.admissionNumber,
+        applicationReference: input.applicationReference,
         gradeLevel: gradeLabel,
         reviewUrl: adminReviewUrl(),
       },
@@ -88,6 +91,8 @@ export function buildStudentDecisionEmail(input: {
   surname: string;
   otherName?: string | null;
   decision: "APPROVED" | "REJECTED";
+  applicationReference?: string;
+  admissionNumber?: string;
   gradeLevel?: number;
   classArm?: string | null;
 }): EnqueueEmailInput | null {
@@ -101,8 +106,10 @@ export function buildStudentDecisionEmail(input: {
       input.gradeLevel === undefined
         ? undefined
         : getSchoolGradeLabel(input.gradeLevel);
-    if (!gradeLabel || !input.classArm) {
-      throw new Error("Approved student notifications require an assigned grade and class arm.");
+    if (!gradeLabel || !input.classArm || !input.admissionNumber?.trim()) {
+      throw new Error(
+        "Approved student notifications require an admission number, assigned grade, and class arm."
+      );
     }
     return {
       recipientEmail: input.email,
@@ -112,6 +119,10 @@ export function buildStudentDecisionEmail(input: {
       templateId: "student-application-approved",
       payload: {
         studentName: name,
+        ...(input.applicationReference
+          ? { applicationReference: input.applicationReference }
+          : {}),
+        admissionNumber: input.admissionNumber,
         gradeLevel: gradeLabel,
         classArm: input.classArm,
       },
@@ -129,6 +140,45 @@ export function buildStudentDecisionEmail(input: {
     payload: { studentName: name },
     idempotencyKey: `student-application-rejected:${input.userId}`,
     relatedEntityId: input.userId,
+  };
+}
+
+export function buildParentStudentApprovalEmail(input: {
+  studentUserId: string;
+  parentId: string;
+  email: string;
+  parentName: string;
+  studentName: string;
+  applicationReference?: string;
+  admissionNumber: string;
+  gradeLevel: number;
+  classArm: string;
+}): EnqueueEmailInput {
+  const gradeLabel = getSchoolGradeLabel(input.gradeLevel);
+  if (!gradeLabel || !input.classArm.trim() || !input.admissionNumber.trim()) {
+    throw new Error(
+      "Approved parent notifications require an admission number, assigned grade, and class arm."
+    );
+  }
+
+  return {
+    recipientEmail: input.email,
+    recipientName: input.parentName,
+    notificationType: EmailNotificationType.STUDENT_APPLICATION_APPROVED,
+    subject: `Student Admission Approved – ${schoolName}`,
+    templateId: "parent-student-application-approved",
+    payload: {
+      parentName: input.parentName,
+      studentName: input.studentName,
+      ...(input.applicationReference
+        ? { applicationReference: input.applicationReference }
+        : {}),
+      admissionNumber: input.admissionNumber,
+      gradeLevel: gradeLabel,
+      classArm: input.classArm,
+    },
+    idempotencyKey: `student-application-approved-parent:${input.studentUserId}:${input.parentId}`,
+    relatedEntityId: input.studentUserId,
   };
 }
 

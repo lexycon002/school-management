@@ -141,6 +141,13 @@ export default async function EmailNotificationsPage({
                   <td className="px-4 py-4">{notification.notificationType}</td>
                   <td className="px-4 py-4">
                     <span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-medium">{notification.status}</span>
+                    {notification.status === EmailNotificationStatus.FAILED &&
+                      notification.isRetryable &&
+                      !notification.nextRetryAt && (
+                        <p className="mt-1 text-xs font-medium text-amber-800">
+                          Manual review required before retry.
+                        </p>
+                      )}
                     {notification.status === EmailNotificationStatus.ACCEPTED && (
                       <p className="mt-1 text-xs text-slate-500">{dateLabel(notification.acceptedAt)}</p>
                     )}

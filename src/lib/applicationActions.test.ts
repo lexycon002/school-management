@@ -17,6 +17,7 @@ const {
     },
     student: { update: vi.fn() },
     class: { findFirst: vi.fn() },
+    academicSession: { findFirst: vi.fn() },
     teacher: { upsert: vi.fn() },
   };
   const prisma = {
@@ -35,7 +36,10 @@ const {
       processEmailNotificationSafely: vi.fn(),
     },
     logActivity: vi.fn(),
-    notificationFactory: { buildStudentDecisionEmail: vi.fn() },
+    notificationFactory: {
+      buildStudentDecisionEmail: vi.fn(),
+      buildParentStudentApprovalEmail: vi.fn(),
+    },
     prisma,
     transaction,
   };
@@ -71,7 +75,12 @@ describe("Student application verification actions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     adminCheck.mockResolvedValue({ id: "admin-1", role: "ADMIN" });
-    transaction.$queryRaw.mockResolvedValue([]);
+    transaction.$queryRaw.mockImplementation(
+      async (query: TemplateStringsArray) =>
+        query.join("").includes("AdmissionNumberCounter")
+        ? [{ assignedNumber: 1 }]
+        : []
+    );
     transaction.user.findFirst.mockResolvedValue({
       id: "student-user-1",
       isActive: false,
@@ -79,19 +88,34 @@ describe("Student application verification actions", () => {
       email: "amina@example.test",
       student: {
         id: "student-1",
+        applicationReference: "STU-2026-000001",
+        admissionNumber: null,
         classId: null,
         gradeId: 3,
         surname: "Applicant",
         otherName: null,
         grade: { level: 3 },
+        parents: [
+          {
+            id: "parent-1",
+            surname: "Guardian",
+            user: { email: "guardian@example.test", name: "Fatima" },
+          },
+        ],
       },
     });
     transaction.class.findFirst.mockResolvedValue({ id: 12, name: "JSS3A" });
+    transaction.academicSession.findFirst.mockResolvedValue({
+      startDate: new Date("2026-09-01T00:00:00.000Z"),
+    });
     transaction.student.update.mockResolvedValue({});
     transaction.user.updateMany.mockResolvedValue({ count: 1 });
     logActivity.mockResolvedValue(undefined);
     notificationFactory.buildStudentDecisionEmail.mockReturnValue({
       idempotencyKey: "student-decision",
+    });
+    notificationFactory.buildParentStudentApprovalEmail.mockReturnValue({
+      idempotencyKey: "parent-decision",
     });
     emailQueue.enqueueEmailNotification.mockResolvedValue("email-1");
     emailQueue.processEmailNotificationSafely.mockResolvedValue(undefined);
@@ -116,6 +140,18 @@ describe("Student application verification actions", () => {
     await expect(
       reviewStudentApplication(approvedAssignment)
     ).rejects.toThrow("unauthorized");
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("denies a student-role account approval access before opening a transaction", async () => {
+    adminCheck.mockRejectedValueOnce(
+      new Error("A student account is not authorized to review applications.")
+    );
+
+    await expect(
+      reviewStudentApplication(approvedAssignment)
+    ).rejects.toThrow("not authorized");
+    expect(adminCheck).toHaveBeenCalledWith(["ADMIN"]);
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
@@ -274,6 +310,70 @@ describe("Student application verification actions", () => {
     expect(transaction.user.updateMany).not.toHaveBeenCalled();
   });
 
+  it("does not approve when no active academic session can supply the enrollment year", async () => {
+    transaction.academicSession.findFirst.mockResolvedValueOnce(null);
+
+    const result = await reviewStudentApplication(approvedAssignment);
+
+    expect(result).toEqual({
+      success: false,
+      error:
+        "An active academic session is required to assign an admission number.",
+    });
+    expect(transaction.student.update).not.toHaveBeenCalled();
+    expect(transaction.user.updateMany).not.toHaveBeenCalled();
+    expect(emailQueue.enqueueEmailNotification).not.toHaveBeenCalled();
+  });
+
+  it("allows the final safe admission number and commits it", async () => {
+    transaction.$queryRaw.mockImplementation(
+      async (query: TemplateStringsArray) => {
+        if (!query.join("").includes("AdmissionNumberCounter")) {
+          return [];
+        }
+        expect(query.join("")).toContain(
+          '"nextNumber" < 2147483647'
+        );
+        return [{ assignedNumber: 2147483646 }];
+      }
+    );
+
+    const result = await reviewStudentApplication(approvedAssignment);
+
+    expect(result).toEqual({ success: true });
+    expect(transaction.student.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          admissionNumber: "FGCI/2026/2147483646",
+        }),
+      })
+    );
+  });
+
+  it("returns a controlled error when the admission counter is exhausted", async () => {
+    transaction.$queryRaw.mockImplementation(
+      async (query: TemplateStringsArray) => {
+        if (!query.join("").includes("AdmissionNumberCounter")) {
+          return [];
+        }
+        expect(query.join("")).toContain(
+          '"nextNumber" < 2147483647'
+        );
+        return [];
+      }
+    );
+
+    const result = await reviewStudentApplication(approvedAssignment);
+
+    expect(result).toEqual({
+      success: false,
+      error: "Admission numbers for the 2026 enrollment year are exhausted.",
+    });
+    expect(transaction.student.update).not.toHaveBeenCalled();
+    expect(transaction.user.updateMany).not.toHaveBeenCalled();
+    expect(emailQueue.enqueueEmailNotification).not.toHaveBeenCalled();
+  });
+
   it("does not approve an application without its Student record", async () => {
     transaction.user.findFirst.mockResolvedValueOnce({
       id: "student-user-1",
@@ -356,7 +456,11 @@ describe("Student application verification actions", () => {
     expect(result).toEqual({ success: true });
     expect(transaction.student.update).toHaveBeenCalledWith({
       where: { id: "student-1" },
-      data: { classId: 12 },
+      data: {
+        classId: 12,
+        admissionNumber: "FGCI/2026/0001",
+        enrollmentYear: 2026,
+      },
     });
     expect(transaction.user.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -384,14 +488,254 @@ describe("Student application verification actions", () => {
       expect.objectContaining({
         userId: "student-user-1",
         decision: "APPROVED",
+        applicationReference: "STU-2026-000001",
+        admissionNumber: "FGCI/2026/0001",
         gradeLevel: 3,
         classArm: "JSS3A",
       })
     );
-    expect(emailQueue.enqueueEmailNotification).toHaveBeenCalledTimes(1);
-    expect(emailQueue.processEmailNotificationSafely).toHaveBeenCalledWith(
-      "email-1"
+    expect(notificationFactory.buildParentStudentApprovalEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        studentUserId: "student-user-1",
+        parentId: "parent-1",
+        email: "guardian@example.test",
+        parentName: "Fatima Guardian",
+        applicationReference: "STU-2026-000001",
+        admissionNumber: "FGCI/2026/0001",
+        gradeLevel: 3,
+        classArm: "JSS3A",
+      })
     );
+    expect(emailQueue.enqueueEmailNotification).toHaveBeenCalledTimes(2);
+    expect(
+      emailQueue.processEmailNotificationSafely.mock.calls.map(([id]) => id)
+    ).toEqual(["email-1", "email-1"]);
+    expect(emailQueue.processEmailNotificationSafely).toHaveBeenCalledTimes(2);
+  });
+
+  it("approves when a linked parent has no email and skips only that parent notification", async () => {
+    transaction.user.findFirst.mockResolvedValueOnce({
+      id: "student-user-1",
+      isActive: false,
+      name: "Amina",
+      email: "amina@example.test",
+      student: {
+        id: "student-1",
+        applicationReference: "STU-2026-000001",
+        admissionNumber: null,
+        classId: null,
+        gradeId: 3,
+        surname: "Applicant",
+        otherName: null,
+        grade: { level: 3 },
+        parents: [
+          {
+            id: "parent-1",
+            surname: "Guardian",
+            user: { email: null, name: "Fatima" },
+          },
+        ],
+      },
+    });
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await reviewStudentApplication(approvedAssignment);
+
+    expect(result).toEqual({ success: true });
+    expect(notificationFactory.buildParentStudentApprovalEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ parentId: "parent-1", email: "" })
+    );
+    expect(emailQueue.enqueueEmailNotification).toHaveBeenCalledTimes(2);
+    expect(warning).toHaveBeenCalled();
+    warning.mockRestore();
+  });
+
+  it("notifies every linked guardian, ignores browser-supplied recipients, and retains valid addresses", async () => {
+    transaction.user.findFirst.mockResolvedValueOnce({
+      id: "student-user-1",
+      isActive: false,
+      name: "Amina",
+      email: "amina@example.test",
+      student: {
+        id: "student-1",
+        applicationReference: "STU-2026-000001",
+        admissionNumber: null,
+        classId: null,
+        gradeId: 3,
+        surname: "Applicant",
+        otherName: null,
+        grade: { level: 3 },
+        parents: [
+          {
+            id: "parent-1",
+            surname: "Guardian One",
+            user: { email: "one@example.test", name: "Fatima" },
+          },
+          {
+            id: "parent-2",
+            surname: "Guardian Two",
+            user: { email: "malformed-address", name: "Musa" },
+          },
+          {
+            id: "parent-3",
+            surname: "Guardian Three",
+            user: { email: "three@example.test", name: "Bola" },
+          },
+        ],
+      },
+    });
+
+    const result = await reviewStudentApplication({
+      ...approvedAssignment,
+      parentEmail: "unlinked@example.test",
+      linkedParentEmails: ["unlinked@example.test"],
+    });
+
+    expect(result).toEqual({ success: true });
+    const recipients = notificationFactory.buildParentStudentApprovalEmail.mock.calls.map(
+      ([input]) => ({ parentId: input.parentId, email: input.email })
+    );
+    expect(recipients).toEqual([
+      { parentId: "parent-1", email: "one@example.test" },
+      { parentId: "parent-2", email: "malformed-address" },
+      { parentId: "parent-3", email: "three@example.test" },
+    ]);
+    expect(recipients.map(({ email }) => email)).not.toContain(
+      "unlinked@example.test"
+    );
+    expect(emailQueue.enqueueEmailNotification).toHaveBeenCalledTimes(4);
+  });
+
+  it("does not enqueue duplicate approval notifications when approval is retried", async () => {
+    transaction.user.findFirst
+      .mockResolvedValueOnce({
+        id: "student-user-1",
+        isActive: false,
+        name: "Amina",
+        email: "amina@example.test",
+        student: {
+          id: "student-1",
+          applicationReference: "STU-2026-000001",
+          admissionNumber: null,
+          classId: null,
+          gradeId: 3,
+          surname: "Applicant",
+          otherName: null,
+          grade: { level: 3 },
+          parents: [
+            {
+              id: "parent-1",
+              surname: "Guardian",
+              user: { email: "guardian@example.test", name: "Fatima" },
+            },
+          ],
+        },
+      })
+      .mockResolvedValueOnce(null);
+
+    const first = await reviewStudentApplication(approvedAssignment);
+    const retry = await reviewStudentApplication(approvedAssignment);
+
+    expect(first).toEqual({ success: true });
+    expect(retry).toMatchObject({ success: false });
+    expect(emailQueue.enqueueEmailNotification).toHaveBeenCalledTimes(2);
+  });
+
+  it("serializes concurrent approval attempts so only one queues notifications", async () => {
+    let allocatedNumber = 1;
+    transaction.$queryRaw.mockImplementation(async (query: TemplateStringsArray) =>
+      query.join("").includes("AdmissionNumberCounter")
+        ? [{ assignedNumber: allocatedNumber++ }]
+        : []
+    );
+    let applicationIsPending = true;
+    let transactionTail = Promise.resolve();
+    const pendingApplication = {
+      id: "student-user-1",
+      isActive: false,
+      name: "Amina",
+      email: "amina@example.test",
+      student: {
+        id: "student-1",
+        applicationReference: "STU-2026-000001",
+        admissionNumber: null,
+        classId: null,
+        gradeId: 3,
+        surname: "Applicant",
+        otherName: null,
+        grade: { level: 3 },
+        parents: [
+          {
+            id: "parent-1",
+            surname: "Guardian",
+            user: { email: "guardian@example.test", name: "Fatima" },
+          },
+        ],
+      },
+    };
+
+    prisma.$transaction.mockImplementation(async (callback) => {
+      const previous = transactionTail;
+      let release!: () => void;
+      transactionTail = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await previous;
+      try {
+        return await callback(transaction);
+      } finally {
+        release();
+      }
+    });
+    transaction.user.findFirst.mockImplementation(async () =>
+      applicationIsPending ? pendingApplication : null
+    );
+    transaction.user.updateMany.mockImplementation(async () => {
+      applicationIsPending = false;
+      return { count: 1 };
+    });
+
+    const results = await Promise.all([
+      reviewStudentApplication(approvedAssignment),
+      reviewStudentApplication(approvedAssignment),
+    ]);
+
+    expect(results.filter((result) => result.success)).toHaveLength(1);
+    expect(allocatedNumber).toBe(2);
+    expect(transaction.student.update).toHaveBeenCalledTimes(1);
+    expect(emailQueue.enqueueEmailNotification).toHaveBeenCalledTimes(2);
+    expect(emailQueue.processEmailNotificationSafely).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not commit approval or process mail when outbox insertion fails", async () => {
+    let persistedStatus = "PENDING";
+    let transactionStatus = persistedStatus;
+    prisma.$transaction.mockImplementation(async (callback) => {
+      transactionStatus = persistedStatus;
+      try {
+        const result = await callback(transaction);
+        persistedStatus = transactionStatus;
+        return result;
+      } catch (error) {
+        transactionStatus = persistedStatus;
+        throw error;
+      }
+    });
+    transaction.user.updateMany.mockImplementationOnce(async () => {
+      transactionStatus = "APPROVED";
+      return { count: 1 };
+    });
+    emailQueue.enqueueEmailNotification.mockRejectedValueOnce(
+      new Error("outbox insert failed")
+    );
+
+    const result = await reviewStudentApplication(approvedAssignment);
+
+    expect(result).toMatchObject({ success: false });
+    expect(persistedStatus).toBe("PENDING");
+    expect(transactionStatus).toBe("PENDING");
+    expect(transaction.user.updateMany).toHaveBeenCalled();
+    expect(emailQueue.processEmailNotificationSafely).not.toHaveBeenCalled();
   });
 
   it("queues a student rejection notification without forwarding the internal review note", async () => {
@@ -412,9 +756,9 @@ describe("Student application verification actions", () => {
       "reviewNote"
     );
     expect(emailQueue.enqueueEmailNotification).toHaveBeenCalledTimes(1);
-    expect(emailQueue.processEmailNotificationSafely).toHaveBeenCalledWith(
-      "email-1"
-    );
+    expect(
+      emailQueue.processEmailNotificationSafely.mock.calls.map(([id]) => id)
+    ).toEqual(["email-1"]);
   });
 
   it("allows an orphan pending application to be rejected without creating a Student", async () => {

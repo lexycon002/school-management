@@ -5,7 +5,7 @@ export default function AcademicConfigurationLoading() {
       aria-live="polite"
       className="animate-pulse space-y-6 p-4 sm:p-6 lg:p-8"
     >
-      <span className="sr-only">Loading academic configuration...</span>
+      <span className="sr-only">Loading academic setup...</span>
       <div className="h-8 w-64 rounded-lg bg-slate-200" />
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="h-28 rounded-2xl bg-white shadow-sm" />

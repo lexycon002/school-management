@@ -21,7 +21,11 @@ import {
   buildStudentApplicationWhere,
   getApplicationPageWindow,
 } from "@/lib/applicationRules";
-import { buildStudentDecisionEmail } from "@/lib/email/emailNotificationFactory";
+import {
+  buildParentStudentApprovalEmail,
+  buildStudentDecisionEmail,
+} from "@/lib/email/emailNotificationFactory";
+import type { EnqueueEmailInput } from "@/lib/email/emailTypes";
 import {
   enqueueEmailNotification,
   processEmailNotificationSafely,
@@ -44,6 +48,7 @@ const studentApplicationSelect = {
   student: {
     select: {
       id: true,
+      applicationReference: true,
       admissionNumber: true,
       surname: true,
       otherName: true,
@@ -66,6 +71,36 @@ const studentApplicationSelect = {
 type StudentApplicationRecord = Prisma.UserGetPayload<{
   select: typeof studentApplicationSelect;
 }>;
+
+class AdmissionNumberCounterExhaustedError extends Error {
+  constructor(enrollmentYear: number) {
+    super(
+      `Admission numbers for the ${enrollmentYear} enrollment year are exhausted.`
+    );
+    this.name = "AdmissionNumberCounterExhaustedError";
+  }
+}
+
+async function allocateAdmissionNumber(
+  transaction: Prisma.TransactionClient,
+  enrollmentYear: number
+): Promise<string> {
+  const [counter] = await transaction.$queryRaw<
+    Array<{ assignedNumber: number }>
+  >`
+    INSERT INTO "AdmissionNumberCounter" ("enrollmentYear", "nextNumber")
+    VALUES (${enrollmentYear}, 2)
+    ON CONFLICT ("enrollmentYear") DO UPDATE
+    SET "nextNumber" = "AdmissionNumberCounter"."nextNumber" + 1
+    WHERE "AdmissionNumberCounter"."nextNumber" < 2147483647
+    RETURNING "nextNumber" - 1 AS "assignedNumber"
+  `;
+  if (!counter) {
+    throw new AdmissionNumberCounterExhaustedError(enrollmentYear);
+  }
+
+  return `FGCI/${enrollmentYear}/${String(counter.assignedNumber).padStart(4, "0")}`;
+}
 
 export type StudentVerificationPageData = {
   applications: StudentApplicationRecord[];
@@ -332,23 +367,40 @@ export async function reviewStudentApplication(input: unknown) {
           student: {
             select: {
               id: true,
+              applicationReference: true,
               classId: true,
               gradeId: true,
               surname: true,
               otherName: true,
               grade: { select: { level: true } },
+              parents: {
+                select: {
+                  id: true,
+                  surname: true,
+                  user: { select: { email: true, name: true } },
+                },
+              },
             },
           },
         },
       });
       if (!application) {
-        return { success: false as const, emailNotificationId: null };
+        return {
+          success: false as const,
+          emailNotificationIds: [],
+          error: null,
+        };
       }
 
       let verifiedClassName: string | null = null;
+      let assignedAdmissionNumber: string | null = null;
       if (parsed.data.decision === "APPROVE") {
         if (application.isActive) {
-          return { success: false as const, emailNotificationId: null };
+          return {
+            success: false as const,
+            emailNotificationIds: [],
+            error: null,
+          };
         }
         const student = application.student;
         if (
@@ -357,7 +409,11 @@ export async function reviewStudentApplication(input: unknown) {
           student.gradeId !== parsed.data.requestedGradeId ||
           parsed.data.verifiedClassId === undefined
         ) {
-          return { success: false as const, emailNotificationId: null };
+          return {
+            success: false as const,
+            emailNotificationIds: [],
+            error: null,
+          };
         }
 
         const verifiedClassId = parsed.data.verifiedClassId;
@@ -371,14 +427,37 @@ export async function reviewStudentApplication(input: unknown) {
           select: { id: true, name: true },
         });
         if (!verifiedClass) {
-          return { success: false as const, emailNotificationId: null };
+          return {
+            success: false as const,
+            emailNotificationIds: [],
+            error: null,
+          };
         }
 
         verifiedClassName = verifiedClass.name;
+        const activeSession = await transaction.academicSession.findFirst({
+          where: { isActive: true },
+          select: { startDate: true },
+        });
+        if (!activeSession) {
+          return {
+            success: false as const,
+            emailNotificationIds: [],
+            error:
+              "An active academic session is required to assign an admission number.",
+          };
+        }
+        const enrollmentYear = activeSession.startDate.getUTCFullYear();
+        assignedAdmissionNumber = await allocateAdmissionNumber(
+          transaction,
+          enrollmentYear
+        );
         await transaction.student.update({
           where: { id: student.id },
           data: {
             classId: verifiedClassId,
+            admissionNumber: assignedAdmissionNumber,
+            enrollmentYear,
           },
         });
       }
@@ -426,38 +505,108 @@ export async function reviewStudentApplication(input: unknown) {
         },
       });
 
-      let emailNotificationId: string | null = null;
-      if (
-        application.student ||
-        parsed.data.decision === "REJECT"
-      ) {
+      const studentApplicationReference =
+        application.student?.applicationReference ?? undefined;
+      const notifications: EnqueueEmailInput[] = [];
+      if (parsed.data.decision === "APPROVE") {
+        const student = application.student;
+        if (!student || !verifiedClassName || !assignedAdmissionNumber) {
+          throw new Error(
+            "Approved application is missing its verified assignment or admission number."
+          );
+        }
+        const notification = buildStudentDecisionEmail({
+          userId: application.id,
+          email: application.email,
+          firstName: application.name,
+          surname: student.surname,
+          otherName: student.otherName,
+          decision: "APPROVED",
+          ...(studentApplicationReference
+            ? { applicationReference: studentApplicationReference }
+            : {}),
+          admissionNumber: assignedAdmissionNumber,
+          gradeLevel: student.grade.level,
+          classArm: verifiedClassName,
+        });
+        if (notification) {
+          notifications.push(notification);
+        }
+      } else {
         const notification = buildStudentDecisionEmail({
           userId: application.id,
           email: application.email,
           firstName: application.name,
           surname: application.student?.surname ?? "",
           otherName: application.student?.otherName,
-          decision:
-            parsed.data.decision === "APPROVE" ? "APPROVED" : "REJECTED",
-          ...(parsed.data.decision === "APPROVE"
-            ? {
-                gradeLevel: application.student?.grade.level,
-                classArm: verifiedClassName,
-              }
-            : {}),
+          decision: "REJECTED",
         });
         if (notification) {
-          emailNotificationId = await enqueueEmailNotification(
-            transaction,
-            notification
+          notifications.push(notification);
+        }
+      }
+
+      if (parsed.data.decision === "APPROVE") {
+        const student = application.student;
+        if (!student || !verifiedClassName || !assignedAdmissionNumber) {
+          throw new Error("Approved application is missing its verified assignment.");
+        }
+        if (student.parents.length === 0) {
+          console.warn(
+            "Student approval has no linked parent or guardian email recipient.",
+            { studentUserId: application.id }
+          );
+        }
+
+        for (const parent of student.parents) {
+          if (!parent.user.email?.trim()) {
+            console.warn(
+              "Student approval parent notification queued for Admin review because the linked parent has no email.",
+              { studentUserId: application.id, parentId: parent.id }
+            );
+          }
+
+          notifications.push(
+            buildParentStudentApprovalEmail({
+              studentUserId: application.id,
+              parentId: parent.id,
+              email: parent.user.email ?? "",
+              parentName: [parent.user.name, parent.surname]
+                .map((part) => part?.trim())
+                .filter((part): part is string => Boolean(part))
+                .join(" "),
+              studentName: [
+                application.name,
+                student.otherName,
+                student.surname,
+              ]
+                .map((part) => part?.trim())
+                .filter((part): part is string => Boolean(part))
+                .join(" "),
+              ...(studentApplicationReference
+                ? { applicationReference: studentApplicationReference }
+                : {}),
+              admissionNumber: assignedAdmissionNumber,
+              gradeLevel: student.grade.level,
+              classArm: verifiedClassName,
+            })
           );
         }
       }
 
-      return { success: true as const, emailNotificationId };
+      const emailNotificationIds: string[] = [];
+      for (const notification of notifications) {
+        emailNotificationIds.push(
+          await enqueueEmailNotification(transaction, notification)
+        );
+      }
+
+      return { success: true as const, emailNotificationIds, error: null };
     });
-    if (outcome.success && outcome.emailNotificationId) {
-      await processEmailNotificationSafely(outcome.emailNotificationId);
+    if (outcome.success) {
+      await Promise.all(
+        outcome.emailNotificationIds.map(processEmailNotificationSafely)
+      );
     }
     revalidatePath(pageForRole(UserRole.STUDENT));
     return outcome.success
@@ -465,9 +614,16 @@ export async function reviewStudentApplication(input: unknown) {
       : {
           success: false,
           error:
+            outcome.error ??
             "Application changed, the requested assignment is stale, or the final class and grade are not active and valid. Refresh and review again.",
         };
   } catch (error) {
+    if (error instanceof AdmissionNumberCounterExhaustedError) {
+      return {
+        success: false,
+        error: error.message,
+      };
+    }
     console.error("Student application review failed", {
       errorName: error instanceof Error ? error.name : "UnknownError",
     });
@@ -595,6 +751,7 @@ export async function listApplicationHistory(
       reviewedBy: { select: { name: true, email: true } },
       student: {
         select: {
+          applicationReference: true,
           admissionNumber: true,
           surname: true,
           otherName: true,

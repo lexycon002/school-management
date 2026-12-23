@@ -2383,7 +2383,7 @@ export type StudentPlacementBaselinePageData = {
 export type ApprovedBaselineStudentOption = {
   id: string;
   name: string;
-  admissionNumber: string;
+  admissionNumber: string | null;
   classId: number | null;
   className: string | null;
   classIsActive: boolean | null;

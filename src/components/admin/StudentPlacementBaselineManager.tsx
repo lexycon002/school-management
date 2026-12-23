@@ -10,7 +10,8 @@ import {
   Search,
 } from "lucide-react";
 import Link from "next/link";
-import { useRef, useState, type FormEvent } from "react";
+import ConfirmationDialog from "@/components/ConfirmationDialog";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   executeBaselineBatchAction,
   loadBaselineCandidatesAction,
@@ -129,6 +130,13 @@ export default function StudentPlacementBaselineManager({
   const [busy, setBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<{
+    title: string;
+    description: ReactNode;
+    confirmLabel: string;
+    confirmVariant?: "primary" | "danger";
+    action: () => Promise<boolean>;
+  } | null>(null);
 
   const activeSession = management.activeSession;
   const selectedStudent = students.find((student) => student.id === studentId);
@@ -350,87 +358,104 @@ export default function StudentPlacementBaselineManager({
     if (!report || freshPreparationInFlight.current) return;
     const input = buildPreparationInput();
     if (!input) return;
-    if (
-      !window.confirm(
-        "Prepare a new candidate snapshot for this selection? The existing run and all its candidate results will remain unchanged in history. No placements are created by preparing a snapshot."
-      )
-    ) {
-      return;
-    }
-    freshPreparationInFlight.current = true;
-    try {
-      const token = freshSnapshotToken ?? window.crypto.randomUUID();
-      setFreshSnapshotToken(token);
-      input.freshSnapshotToken = token;
-      if (await savePreparation(input)) setFreshSnapshotToken(null);
-    } finally {
-      freshPreparationInFlight.current = false;
-    }
+    setConfirmation({
+      title: "Prepare a new candidate snapshot?",
+      description: (
+        <p>
+          The existing run and all candidate results will remain unchanged in
+          history. Preparing a snapshot does not create placements.
+        </p>
+      ),
+      confirmLabel: "Prepare snapshot",
+      action: async () => {
+        if (freshPreparationInFlight.current) return false;
+        freshPreparationInFlight.current = true;
+        try {
+          const token = freshSnapshotToken ?? window.crypto.randomUUID();
+          setFreshSnapshotToken(token);
+          input.freshSnapshotToken = token;
+          const succeeded = await savePreparation(input);
+          if (succeeded) setFreshSnapshotToken(null);
+          return succeeded;
+        } finally {
+          freshPreparationInFlight.current = false;
+        }
+      },
+    });
   };
 
   const startOrResume = async () => {
     if (!report) return;
+    const confirmedReport = report;
     const individualAssignmentNotice =
-      report.method === "INDIVIDUAL"
+      confirmedReport.method === "INDIVIDUAL"
         ? " This also updates the student's current Student.classId and Student.gradeId to the reviewed intended class and grade."
         : "";
-    if (
-      !window.confirm(
-        `Create baseline placements for ${report.pending} pending candidates in ${report.sessionName}, effective ${report.cutoverDate}? Existing current placements will not be overwritten.${individualAssignmentNotice}`
-      )
-    ) {
-      return;
-    }
-
-    setErrorMessage(null);
-    setNotice("Processing candidates in independent database transactions.");
-    setBusy(true);
-    let executionToken: string | undefined;
-    let batchLimit = 0;
-    try {
-      while (batchLimit < 10_000) {
-        const result = await executeBaselineBatchAction({
-          runId: report.runId,
-          cutoverDate: report.cutoverDate,
-          confirmed: true,
-          confirmStudentAssignmentUpdate: report.method === "INDIVIDUAL",
-          executionToken,
-          batchSize: 10,
-        });
-        if (!result.success) {
-          setErrorMessage(result.error);
+    setConfirmation({
+      title: `Create baseline placements for ${confirmedReport.pending} pending candidates?`,
+      description: (
+        <p>
+          This will process {confirmedReport.pending} pending candidates in{" "}
+          <strong>{confirmedReport.sessionName}</strong>, effective{" "}
+          <strong>{confirmedReport.cutoverDate}</strong>. Existing current
+          placements will not be overwritten.{individualAssignmentNotice}
+        </p>
+      ),
+      confirmLabel: "Create placements",
+      action: async () => {
+        setErrorMessage(null);
+        setNotice("Processing candidates in independent database transactions.");
+        setBusy(true);
+        let executionToken: string | undefined;
+        let batchLimit = 0;
+        try {
+          while (batchLimit < 10_000) {
+            const result = await executeBaselineBatchAction({
+              runId: confirmedReport.runId,
+              cutoverDate: confirmedReport.cutoverDate,
+              confirmed: true,
+              confirmStudentAssignmentUpdate: confirmedReport.method === "INDIVIDUAL",
+              executionToken,
+              batchSize: 10,
+            });
+            if (!result.success) {
+              setErrorMessage(result.error);
+              setNotice(null);
+              return false;
+            }
+            const current = result.data;
+            setReport(current);
+            await refreshCandidates(current.runId, candidatePage?.page ?? 1);
+            if (current.status !== "RUNNING") {
+              setNotice(
+                current.status === "COMPLETED"
+                  ? "Baseline operation completed."
+                  : "Processing stopped safely. Review the failure details, correct the cause, and resume."
+              );
+              const history = await loadBaselineManagementAction();
+              if (history.success) setManagement(history.data);
+              return true;
+            }
+            executionToken = current.executionToken;
+            if (!executionToken) {
+              setErrorMessage("Execution ownership could not be confirmed. Refresh the run before resuming.");
+              setNotice(null);
+              return false;
+            }
+            batchLimit += 1;
+          }
+          setErrorMessage("The request reached its safety limit. Resume the run to process remaining candidates.");
           setNotice(null);
-          return;
-        }
-        const current = result.data;
-        setReport(current);
-        await refreshCandidates(current.runId, candidatePage?.page ?? 1);
-        if (current.status !== "RUNNING") {
-          setNotice(
-            current.status === "COMPLETED"
-              ? "Baseline operation completed."
-              : "Processing stopped safely. Review the failure details, correct the cause, and resume."
-          );
-          const history = await loadBaselineManagementAction();
-          if (history.success) setManagement(history.data);
-          return;
-        }
-        executionToken = current.executionToken;
-        if (!executionToken) {
-          setErrorMessage("Execution ownership could not be confirmed. Refresh the run before resuming.");
+          return false;
+        } catch {
+          setErrorMessage("Baseline processing was interrupted. Refresh the run before resuming.");
           setNotice(null);
-          return;
+          return false;
+        } finally {
+          setBusy(false);
         }
-        batchLimit += 1;
-      }
-      setErrorMessage("The request reached its safety limit. Resume the run to process remaining candidates.");
-      setNotice(null);
-    } catch {
-      setErrorMessage("Baseline processing was interrupted. Refresh the run before resuming.");
-      setNotice(null);
-    } finally {
-      setBusy(false);
-    }
+      },
+    });
   };
 
   const revalidateCandidate = async (candidateId: string) => {
@@ -504,6 +529,15 @@ export default function StudentPlacementBaselineManager({
 
   return (
     <main className="space-y-6 p-4 sm:p-6 lg:p-8">
+      <ConfirmationDialog
+        open={confirmation !== null}
+        title={confirmation?.title ?? ""}
+        description={confirmation?.description ?? ""}
+        confirmLabel={confirmation?.confirmLabel ?? "Confirm"}
+        confirmVariant={confirmation?.confirmVariant}
+        onCancel={() => setConfirmation(null)}
+        onConfirm={async () => confirmation ? confirmation.action() : false}
+      />
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
           <p className="text-sm font-medium text-sky-700">Student placements</p>
@@ -667,7 +701,7 @@ export default function StudentPlacementBaselineManager({
                       )}
                     {students.map((student) => (
                       <option key={student.id} value={student.id}>
-                        {student.name} · {student.admissionNumber}
+                        {student.name} · {student.admissionNumber ?? student.id}
                       </option>
                     ))}
                   </select>

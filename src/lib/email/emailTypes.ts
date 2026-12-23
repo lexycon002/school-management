@@ -4,6 +4,7 @@ export type EmailTemplateId =
   | "student-application-received"
   | "student-application-admin"
   | "student-application-approved"
+  | "parent-student-application-approved"
   | "student-application-rejected"
   | "teacher-application-received"
   | "parent-registration-otp"

@@ -8,10 +8,33 @@ type GradeOption = {
   label: string;
 };
 
+export function StudentRegistrationConfirmation({
+  applicationReference,
+}: {
+  applicationReference: string;
+}) {
+  return (
+    <section
+      role="status"
+      className="space-y-1 rounded-md border border-blue-200 bg-blue-50 p-4 text-center text-sm text-blue-950"
+    >
+      <p>
+        Application tracking reference:{" "}
+        <strong>{applicationReference}</strong>
+      </p>
+      <p>
+        Keep this reference to track your application. It is not confirmation
+        of admission.
+      </p>
+    </section>
+  );
+}
+
 const StudentRegistrationForm = ({ grades }: { grades: GradeOption[] }) => {
   const [message, setMessage] = useState<{
     text: string;
     isError: boolean;
+    applicationReference?: string;
   } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -28,13 +51,20 @@ const StudentRegistrationForm = ({ grades }: { grades: GradeOption[] }) => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(Object.fromEntries(formData.entries())),
       });
-      const result = (await response.json()) as { message?: string; error?: string };
+      const result = (await response.json()) as {
+        message?: string;
+        error?: string;
+        applicationReference?: string;
+      };
       setMessage({
         text:
           result.message ??
           result.error ??
           "Registration could not be completed. Please review your details and try again.",
         isError: !response.ok,
+        ...(response.ok && result.applicationReference
+          ? { applicationReference: result.applicationReference }
+          : {}),
       });
       if (response.ok) {
         form.reset();
@@ -65,6 +95,11 @@ const StudentRegistrationForm = ({ grades }: { grades: GradeOption[] }) => {
           >
             {message.text}
           </p>
+        )}
+        {message?.applicationReference && (
+          <StudentRegistrationConfirmation
+            applicationReference={message.applicationReference}
+          />
         )}
 
         <div className="grid gap-3 sm:grid-cols-2">

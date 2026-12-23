@@ -63,12 +63,12 @@ export default async function AssessmentGradingPage() {
 
     return (
       <div className="m-4 rounded-lg border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900" role="alert">
-        Assessment grading configuration is temporarily unavailable. Please try again later.
+        Assessment grading setup is temporarily unavailable. Please try again later.
         <Link
           href="/dashboard/admin/academic-configuration"
           className="ml-1 font-semibold underline"
         >
-          Return to Academic Configuration.
+          Return to Academic Setup.
         </Link>
       </div>
     );

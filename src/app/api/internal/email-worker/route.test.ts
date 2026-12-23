@@ -54,6 +54,27 @@ describe("protected email worker endpoint", () => {
     expect(await response.json()).toMatchObject({ accepted: 1 });
   });
 
+  it("accepts Vercel's CRON_SECRET for scheduled worker requests", async () => {
+    const secret = "vercel-cron-secret-that-is-long-enough-123";
+    vi.stubEnv("EMAIL_WORKER_SECRET", "");
+    vi.stubEnv("CRON_SECRET", secret);
+    processQueue.mockResolvedValue({
+      claimed: 1,
+      accepted: 1,
+      failedOrDeferred: 0,
+    });
+
+    const response = await POST(
+      new NextRequest("http://localhost/api/internal/email-worker", {
+        method: "POST",
+        headers: { authorization: `Bearer ${secret}` },
+      })
+    );
+
+    expect(response.status).toBe(200);
+    expect(processQueue).toHaveBeenCalledWith(3);
+  });
+
   it("uses the maximum supported batch when a scheduled POST has no body", async () => {
     const secret = "worker-secret-that-is-long-enough-123";
     vi.stubEnv("EMAIL_WORKER_SECRET", secret);

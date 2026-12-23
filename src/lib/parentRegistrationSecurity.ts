@@ -10,6 +10,27 @@ export class RateLimitExceededError extends Error {
   }
 }
 
+export type RateLimitOperationStage =
+  | "CLEANUP_EXPIRED_RECORDS"
+  | "TRANSACTION_ACQUISITION"
+  | "RATE_LIMIT_UPSERT"
+  | "RATE_LIMIT_ROW_LOCK"
+  | "RATE_LIMIT_RESET"
+  | "RATE_LIMIT_INCREMENT"
+  | "TRANSACTION_CALLBACK_COMPLETE"
+  | "TRANSACTION_COMMIT_SUCCESS";
+
+function reportRateLimitOperationStage(
+  callback: ((stage: RateLimitOperationStage) => void) | undefined,
+  stage: RateLimitOperationStage
+): void {
+  try {
+    callback?.(stage);
+  } catch {
+    // Diagnostic failures must not change rate-limit behavior.
+  }
+}
+
 function registrationSecret(): string {
   const secret = process.env.PARENT_REGISTRATION_SECRET;
   if (!secret || secret.length < 32) {
@@ -52,22 +73,27 @@ export function getRateLimitKey(bucket: string): string {
 export async function enforceRateLimit(
   bucket: string,
   maximumHits: number,
-  windowMilliseconds: number
+  windowMilliseconds: number,
+  onOperationStage?: (stage: RateLimitOperationStage) => void
 ): Promise<void> {
   const key = getRateLimitKey(bucket);
   if (randomInt(0, 100) === 0) {
+    reportRateLimitOperationStage(onOperationStage, "CLEANUP_EXPIRED_RECORDS");
     await prisma.parentRegistrationRateLimit.deleteMany({
       where: { windowStartedAt: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
     });
   }
 
+  reportRateLimitOperationStage(onOperationStage, "TRANSACTION_ACQUISITION");
   const allowed = await prisma.$transaction(async (transaction) => {
+    reportRateLimitOperationStage(onOperationStage, "RATE_LIMIT_UPSERT");
     await transaction.parentRegistrationRateLimit.upsert({
       where: { key },
       create: { key },
       update: {},
     });
 
+    reportRateLimitOperationStage(onOperationStage, "RATE_LIMIT_ROW_LOCK");
     const [record] = await transaction.$queryRaw<
       Array<{ hits: number; windowStartedAt: Date }>
     >`
@@ -83,23 +109,39 @@ export async function enforceRateLimit(
 
     const now = new Date();
     if (now.getTime() - record.windowStartedAt.getTime() >= windowMilliseconds) {
+      reportRateLimitOperationStage(onOperationStage, "RATE_LIMIT_RESET");
       await transaction.parentRegistrationRateLimit.update({
         where: { key },
         data: { windowStartedAt: now, hits: 1 },
       });
+      reportRateLimitOperationStage(
+        onOperationStage,
+        "TRANSACTION_CALLBACK_COMPLETE"
+      );
       return true;
     }
 
     if (record.hits >= maximumHits) {
+      reportRateLimitOperationStage(
+        onOperationStage,
+        "TRANSACTION_CALLBACK_COMPLETE"
+      );
       return false;
     }
 
+    reportRateLimitOperationStage(onOperationStage, "RATE_LIMIT_INCREMENT");
     await transaction.parentRegistrationRateLimit.update({
       where: { key },
       data: { hits: { increment: 1 } },
     });
+    reportRateLimitOperationStage(
+      onOperationStage,
+      "TRANSACTION_CALLBACK_COMPLETE"
+    );
     return true;
   });
+
+  reportRateLimitOperationStage(onOperationStage, "TRANSACTION_COMMIT_SUCCESS");
 
   if (!allowed) {
     throw new RateLimitExceededError();

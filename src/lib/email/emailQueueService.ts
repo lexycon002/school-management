@@ -5,6 +5,7 @@ import {
 } from "@prisma/client";
 import { randomUUID } from "crypto";
 import prisma from "@/lib/prisma";
+import { isEmailAddress } from "./emailConfiguration";
 import { EmailDeliveryError } from "./emailTypes";
 import type { EnqueueEmailInput } from "./emailTypes";
 import { deliverEmailNotification } from "./emailService";
@@ -13,6 +14,9 @@ export const MAX_EMAIL_ATTEMPTS = 5;
 export const MAX_WORKER_BATCH_SIZE = 3;
 
 type EmailTransaction = Prisma.TransactionClient;
+type EmailQueueOperationStage =
+  | "EMAIL_OUTBOX_CREATE_MANY"
+  | "EMAIL_OUTBOX_FIND_UNIQUE";
 
 type ClaimedEmail = {
   id: string;
@@ -28,13 +32,16 @@ type ClaimedEmail = {
 
 export async function enqueueEmailNotification(
   transaction: EmailTransaction,
-  input: EnqueueEmailInput
+  input: EnqueueEmailInput,
+  onOperationStage?: (stage: EmailQueueOperationStage) => void
 ): Promise<string> {
   const recipientEmail = input.recipientEmail.trim().toLowerCase();
-  if (!recipientEmail || !input.subject.trim() || !input.idempotencyKey.trim()) {
+  if (!input.subject.trim() || !input.idempotencyKey.trim()) {
     throw new Error("Email notification data is incomplete.");
   }
+  const validRecipient = isEmailAddress(recipientEmail);
 
+  onOperationStage?.("EMAIL_OUTBOX_CREATE_MANY");
   await transaction.emailNotification.createMany({
     data: [
       {
@@ -46,11 +53,20 @@ export async function enqueueEmailNotification(
         payload: input.payload,
         idempotencyKey: input.idempotencyKey,
         relatedEntityId: input.relatedEntityId ?? null,
+        ...(validRecipient
+          ? {}
+          : {
+              status: EmailNotificationStatus.FAILED,
+              lastError:
+                "Recipient email address is missing or invalid; the message was not sent. Review the recipient account before taking further action.",
+              isRetryable: false,
+            }),
       },
     ],
     skipDuplicates: true,
   });
 
+  onOperationStage?.("EMAIL_OUTBOX_FIND_UNIQUE");
   const existing = await transaction.emailNotification.findUnique({
     where: { idempotencyKey: input.idempotencyKey },
     select: { id: true },
@@ -141,7 +157,11 @@ async function recordFailure(
   const deliveryError =
     error instanceof EmailDeliveryError
       ? error
-      : new EmailDeliveryError("Email processing failed unexpectedly.", true, true);
+      : new EmailDeliveryError(
+          "Email processing failed unexpectedly; provider acceptance is unknown. Manual review is required before retrying.",
+          false,
+          true
+        );
   const shouldRetry =
     deliveryError.retryable &&
     notification.attemptCount < MAX_EMAIL_ATTEMPTS;
@@ -169,11 +189,13 @@ async function recordFailure(
 }
 
 async function deliverClaimedEmail(notification: ClaimedEmail): Promise<boolean> {
+  let providerAccepted = false;
   try {
     const result = await deliverEmailNotification(notification);
+    providerAccepted = true;
     const acceptedAt = new Date();
 
-    return prisma.$transaction(async (transaction) => {
+    return await prisma.$transaction(async (transaction) => {
       const updated = await transaction.emailNotification.updateMany({
         where: {
           id: notification.id,
@@ -214,8 +236,20 @@ async function deliverClaimedEmail(notification: ClaimedEmail): Promise<boolean>
       return true;
     });
   } catch (error) {
+    const failure = providerAccepted
+      ? new EmailDeliveryError(
+          "Brevo accepted the email, but acceptance could not be recorded. Review before retrying.",
+          false,
+          true
+        )
+      : error;
+    if (providerAccepted) {
+      console.error("Brevo accepted an email but its outbox status could not be saved", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+    }
     try {
-      await recordFailure(notification, error);
+      await recordFailure(notification, failure);
     } catch (recordError) {
       console.error("Email delivery state could not be saved", {
         errorName:

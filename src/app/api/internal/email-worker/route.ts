@@ -10,21 +10,32 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 90;
 
 function isAuthorized(request: NextRequest): boolean {
-  const expectedSecret = process.env.EMAIL_WORKER_SECRET;
+  const expectedSecrets = [
+    process.env.EMAIL_WORKER_SECRET,
+    process.env.CRON_SECRET,
+  ].filter(
+    (secret): secret is string => Boolean(secret && secret.length >= 32)
+  );
   const authorization = request.headers.get("authorization");
-  if (!expectedSecret || expectedSecret.length < 32 || !authorization) {
+  if (expectedSecrets.length === 0 || !authorization) {
     return false;
   }
 
   const providedSecret = authorization.startsWith("Bearer ")
     ? authorization.slice("Bearer ".length)
     : "";
-  const expected = Buffer.from(expectedSecret);
   const provided = Buffer.from(providedSecret);
-  return (
-    expected.length === provided.length &&
-    timingSafeEqual(expected, provided)
-  );
+  let matches = false;
+  for (const secret of expectedSecrets) {
+    const expected = Buffer.from(secret);
+    if (
+      expected.length === provided.length &&
+      timingSafeEqual(expected, provided)
+    ) {
+      matches = true;
+    }
+  }
+  return matches;
 }
 
 export async function POST(request: NextRequest) {

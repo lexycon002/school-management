@@ -1,7 +1,9 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import StudentRegistrationForm from "./StudentRegistrationForm";
+import StudentRegistrationForm, {
+  StudentRegistrationConfirmation,
+} from "./StudentRegistrationForm";
 
 describe("Student registration form", () => {
   it("offers grade levels and explains that Admin assigns the class arm", () => {
@@ -26,5 +28,18 @@ describe("Student registration form", () => {
     expect(markup).toContain("An Admin will assign your class arm");
     expect(markup).not.toContain("JSS1A");
     expect(markup).not.toContain("JSS1B");
+  });
+
+  it("shows the application reference and clarifies it is not an admission confirmation", () => {
+    vi.stubGlobal("React", React);
+    const markup = renderToStaticMarkup(
+      React.createElement(StudentRegistrationConfirmation, {
+        applicationReference: "STU-2026-000031",
+      })
+    );
+
+    expect(markup).toContain("STU-2026-000031");
+    expect(markup).toContain("Application tracking reference");
+    expect(markup).toContain("not confirmation of admission");
   });
 });

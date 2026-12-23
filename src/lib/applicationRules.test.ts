@@ -7,7 +7,7 @@ import {
 } from "./applicationRules";
 
 describe("student application query and account rules", () => {
-  it("builds a reviewed-status filter and searches names, contacts and admission numbers", () => {
+  it("builds a reviewed-status filter and searches names, contacts, references, and admission numbers", () => {
     const where = buildStudentApplicationWhere({
       status: ApplicationStatus.APPROVED,
       search: "Ada Lovelace",
@@ -25,6 +25,7 @@ describe("student application query and account rules", () => {
                 is: {
                   OR: expect.arrayContaining([
                     { surname: expect.any(Object) },
+                    { applicationReference: expect.any(Object) },
                     { admissionNumber: expect.any(Object) },
                   ]),
                 },

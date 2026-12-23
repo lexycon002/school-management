@@ -97,17 +97,25 @@ export function renderEmailTemplate(
   switch (templateId) {
     case "student-application-received": {
       const studentName = requiredString(values, "studentName");
+      const applicationReference =
+        typeof values.applicationReference === "string" &&
+        values.applicationReference.trim()
+          ? values.applicationReference
+          : null;
       const subject =
         "Student Application Received – Federal Government College, Ijanikin";
       const content =
         paragraph(`Dear ${escapeHtml(studentName)},`) +
         paragraph(`Thank you for applying to ${escapeHtml(schoolName)}. We confirm that your application has been received and is pending school review.`) +
+        (applicationReference
+          ? `<p style="margin:0 0 16px;color:#334155;"><strong>Application tracking reference:</strong> ${escapeHtml(applicationReference)}</p>`
+          : "") +
         paragraph("The school will communicate its decision after the review is complete. This message does not indicate admission.") +
         paragraph(`For admissions questions, contact <a style="color:#0369a1;" href="mailto:${escapeHtml(schoolEmail)}">${escapeHtml(schoolEmail)}</a>.`);
       return {
         subject,
         htmlContent: renderLayout(subject, content, configuration),
-        textContent: `Dear ${studentName},\n\nThank you for applying to ${schoolName}. Your application has been received and is pending school review. The school will communicate its decision after the review is complete. This message does not indicate admission.\n\nAdmissions contact: ${schoolEmail}`,
+        textContent: `Dear ${studentName},\n\nThank you for applying to ${schoolName}. Your application has been received and is pending school review.\n${applicationReference ? `Application tracking reference: ${applicationReference}\n` : ""}The school will communicate its decision after the review is complete. This message does not indicate admission.\n\nAdmissions contact: ${schoolEmail}`,
       };
     }
     case "student-application-admin": {
@@ -143,19 +151,57 @@ export function renderEmailTemplate(
     }
     case "student-application-approved": {
       const studentName = requiredString(values, "studentName");
+      const admissionNumber = requiredString(values, "admissionNumber");
       const gradeLevel = requiredString(values, "gradeLevel");
       const classArm = requiredString(values, "classArm");
+      const applicationReference =
+        typeof values.applicationReference === "string" &&
+        values.applicationReference.trim()
+          ? values.applicationReference
+          : null;
       const subject = `Student Application Approved – ${schoolName}`;
       const content =
         paragraph(`Dear ${escapeHtml(studentName)},`) +
         paragraph("Your student application has been approved.") +
+        (applicationReference
+          ? `<p style="margin:0 0 10px;color:#334155;"><strong>Application reference:</strong> ${escapeHtml(applicationReference)}</p>`
+          : "") +
+        `<p style="margin:0 0 10px;color:#334155;"><strong>Admission number:</strong> ${escapeHtml(admissionNumber)}</p>` +
         `<p style="margin:0 0 10px;color:#334155;"><strong>Grade:</strong> ${escapeHtml(gradeLevel)}</p>` +
         `<p style="margin:0 0 16px;color:#334155;"><strong>Class arm:</strong> ${escapeHtml(classArm)}</p>` +
         paragraph("Please contact the school to confirm reporting arrangements and any next steps before attending.");
       return {
         subject,
         htmlContent: renderLayout(subject, content, configuration),
-        textContent: `Dear ${studentName},\n\nYour student application has been approved.\nGrade: ${gradeLevel}\nClass arm: ${classArm}\n\nPlease contact the school to confirm reporting arrangements and next steps.\nSchool contact: ${schoolEmail}`,
+        textContent: `Dear ${studentName},\n\nYour student application has been approved.${applicationReference ? `\nApplication reference: ${applicationReference}` : ""}\nAdmission number: ${admissionNumber}\nGrade: ${gradeLevel}\nClass arm: ${classArm}\n\nPlease contact the school to confirm reporting arrangements and next steps.\nSchool contact: ${schoolEmail}`,
+      };
+    }
+    case "parent-student-application-approved": {
+      const parentName = requiredString(values, "parentName");
+      const studentName = requiredString(values, "studentName");
+      const admissionNumber = requiredString(values, "admissionNumber");
+      const applicationReference =
+        typeof values.applicationReference === "string" &&
+        values.applicationReference.trim()
+          ? values.applicationReference
+          : null;
+      const gradeLevel = requiredString(values, "gradeLevel");
+      const classArm = requiredString(values, "classArm");
+      const subject = `Student Admission Approved – ${schoolName}`;
+      const content =
+        paragraph(`Dear ${escapeHtml(parentName)},`) +
+        paragraph(`The student application for ${escapeHtml(studentName)} has been approved.`) +
+        (applicationReference
+          ? `<p style="margin:0 0 10px;color:#334155;"><strong>Application reference:</strong> ${escapeHtml(applicationReference)}</p>`
+          : "") +
+        `<p style="margin:0 0 10px;color:#334155;"><strong>Admission number:</strong> ${escapeHtml(admissionNumber)}</p>` +
+        `<p style="margin:0 0 10px;color:#334155;"><strong>Grade:</strong> ${escapeHtml(gradeLevel)}</p>` +
+        `<p style="margin:0 0 16px;color:#334155;"><strong>Class arm:</strong> ${escapeHtml(classArm)}</p>` +
+        paragraph("Please contact the school to confirm reporting arrangements and any next steps before the student attends.");
+      return {
+        subject,
+        htmlContent: renderLayout(subject, content, configuration),
+        textContent: `Dear ${parentName},\n\nThe student application for ${studentName} has been approved.${applicationReference ? `\nApplication reference: ${applicationReference}` : ""}\nAdmission number: ${admissionNumber}\nGrade: ${gradeLevel}\nClass arm: ${classArm}\n\nPlease contact the school to confirm reporting arrangements and next steps before the student attends.\nSchool contact: ${schoolEmail}`,
       };
     }
     case "student-application-rejected": {

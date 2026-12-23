@@ -223,20 +223,22 @@ model Parent {
 
 model Student {
   // The class relation uses both IDs to ensure the selected Class belongs to this Grade.
-  id              String   @id @default(cuid())
-  userId          String   @unique
-  admissionNumber String   @unique
-  surname         String
-  otherName       String?
-  phone           String?  @unique
-  address         String
-  img             String?
-  bloodType       String?
-  sex             UserSex
-  createdAt       DateTime @default(now())
-  birthday        DateTime
-  classId         Int?
-  gradeId         Int
+  id                  String   @id @default(cuid())
+  userId              String   @unique
+  applicationReference String?  @unique
+  admissionNumber     String?  @unique
+  enrollmentYear      Int?
+  surname             String
+  otherName           String?
+  phone               String?  @unique
+  address             String
+  img                 String?
+  bloodType           String?
+  sex                 UserSex
+  createdAt           DateTime @default(now())
+  birthday            DateTime
+  classId             Int?
+  gradeId             Int
 
   user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   parents      Parent[]            @relation("ParentStudent")
@@ -248,6 +250,28 @@ model Student {
   registrationRequests ParentRegistrationRequest[]
   trustedGuardianContacts TrustedGuardianContact[]
   placements              StudentPlacement[]
+}
+
+model AdmissionNumberCounter {
+  enrollmentYear Int @id
+  nextNumber     Int @default(1)
+}
+
+model ApplicationIdentifierMigrationBackup {
+  studentId               String   @id
+  originalAdmissionNumber String?
+  originalApplicationStatus String
+  migrationName           String
+  preservedAt             DateTime @default(now())
+  restoredAt              DateTime?
+
+  @@index([migrationName])
+  @@index([originalApplicationStatus])
+}
+
+model ApplicationIdentifierMigrationRollbackMarker {
+  migrationName        String   @id
+  rollbackCompletedAt  DateTime @default(now())
 }
 
 model ParentLinkRequest {

@@ -10,7 +10,10 @@ describe("transactional email templates", () => {
   it("confirms a student application without implying admission and escapes names", () => {
     const email = renderEmailTemplate(
       "student-application-received",
-      { studentName: "<img src=x onerror=alert(1)>" },
+      {
+        studentName: "<img src=x onerror=alert(1)>",
+        applicationReference: "STU-2026-000001",
+      },
       configuration
     );
 
@@ -21,6 +24,7 @@ describe("transactional email templates", () => {
     expect(email.htmlContent).not.toContain("<img src=x");
     expect(email.textContent).toContain("pending school review");
     expect(email.textContent).toContain("does not indicate admission");
+    expect(email.textContent).toContain("STU-2026-000001");
   });
 
   it("includes the required applicant reference, grade, and Admin link", () => {
@@ -29,6 +33,7 @@ describe("transactional email templates", () => {
       {
         studentName: "Amina Applicant",
         applicationReference: "STU-2026-000001",
+        admissionNumber: "FGCI/2026/0001",
         gradeLevel: "JSS1",
         reviewUrl: "https://school.example.test/dashboard/admin/student-applications",
       },
@@ -46,14 +51,45 @@ describe("transactional email templates", () => {
   it("includes the verified assignment in approval mail", () => {
     const email = renderEmailTemplate(
       "student-application-approved",
-      { studentName: "Amina Applicant", gradeLevel: "JSS1", classArm: "JSS1A" },
+      {
+        studentName: "Amina Applicant",
+        applicationReference: "STU-2026-000001",
+        admissionNumber: "FGCI/2026/0001",
+        gradeLevel: "JSS1",
+        classArm: "JSS1A",
+      },
       configuration
     );
 
     expect(email.textContent).toContain("approved");
+    expect(email.textContent).toContain("STU-2026-000001");
+    expect(email.textContent).toContain("FGCI/2026/0001");
     expect(email.textContent).toContain("JSS1");
     expect(email.textContent).toContain("JSS1A");
     expect(email.textContent).toContain(configuration.schoolEmail);
+  });
+
+  it("notifies the linked parent with the student reference and verified assignment", () => {
+    const email = renderEmailTemplate(
+      "parent-student-application-approved",
+      {
+        parentName: "Fatima Guardian",
+        studentName: "Amina Applicant",
+        applicationReference: "STU-2026-000001",
+        admissionNumber: "FGCI/2026/0001",
+        gradeLevel: "JSS1",
+        classArm: "JSS1A",
+      },
+      configuration
+    );
+
+    expect(email.textContent).toContain("Dear Fatima Guardian");
+    expect(email.textContent).toContain("Amina Applicant");
+    expect(email.textContent).toContain("STU-2026-000001");
+    expect(email.textContent).toContain("FGCI/2026/0001");
+    expect(email.textContent).toContain("JSS1");
+    expect(email.textContent).toContain("JSS1A");
+    expect(email.textContent).toContain("next steps");
   });
 
   it("does not expose internal review notes in rejection messages", () => {

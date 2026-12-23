@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  buildParentStudentApprovalEmail,
   buildParentRegistrationDecisionEmail,
   buildStudentApplicationReceivedEmails,
   buildStudentDecisionEmail,
@@ -19,7 +20,7 @@ describe("notification creation for application workflows", () => {
       email: "student@example.test",
       firstName: "Amina",
       surname: "Applicant",
-      admissionNumber: "STU-2026-000001",
+      applicationReference: "STU-2026-000031",
       gradeLevel: 1,
     });
 
@@ -29,6 +30,10 @@ describe("notification creation for application workflows", () => {
       subject:
         "Student Application Received – Federal Government College, Ijanikin",
       idempotencyKey: "student-application-received:student-user-1",
+      payload: {
+        studentName: "Amina Applicant",
+        applicationReference: "STU-2026-000031",
+      },
     });
     expect(notifications[1]).toMatchObject({
       recipientEmail: "admissions@example.test",
@@ -36,7 +41,7 @@ describe("notification creation for application workflows", () => {
       idempotencyKey: "student-application-admin:student-user-1",
       payload: {
         studentName: "Amina Applicant",
-        applicationReference: "STU-2026-000001",
+        applicationReference: "STU-2026-000031",
         gradeLevel: "JSS1",
         reviewUrl:
           "https://school.example.test/dashboard/admin/student-applications",
@@ -51,6 +56,8 @@ describe("notification creation for application workflows", () => {
       firstName: "Amina",
       surname: "Applicant",
       decision: "APPROVED",
+      applicationReference: "STU-2026-000001",
+      admissionNumber: "FGCI/2026/0001",
       gradeLevel: 1,
       classArm: "JSS1A",
     });
@@ -66,6 +73,8 @@ describe("notification creation for application workflows", () => {
       notificationType: "STUDENT_APPLICATION_APPROVED",
       payload: {
         studentName: "Amina Applicant",
+        applicationReference: "STU-2026-000001",
+        admissionNumber: "FGCI/2026/0001",
         gradeLevel: "JSS1",
         classArm: "JSS1A",
       },
@@ -75,6 +84,35 @@ describe("notification creation for application workflows", () => {
       payload: { studentName: "Amina Applicant" },
     });
     expect(rejected?.payload).not.toHaveProperty("reviewNote");
+  });
+
+  it("builds a separate, idempotent approval notification for the linked parent", () => {
+    const notification = buildParentStudentApprovalEmail({
+      studentUserId: "student-user-1",
+      parentId: "parent-1",
+      email: "guardian@example.test",
+      parentName: "Fatima Guardian",
+      studentName: "Amina Applicant",
+      applicationReference: "STU-2026-000001",
+      admissionNumber: "FGCI/2026/0001",
+      gradeLevel: 3,
+      classArm: "JSS3A",
+    });
+
+    expect(notification).toMatchObject({
+      recipientEmail: "guardian@example.test",
+      notificationType: "STUDENT_APPLICATION_APPROVED",
+      templateId: "parent-student-application-approved",
+      idempotencyKey: "student-application-approved-parent:student-user-1:parent-1",
+      payload: {
+        parentName: "Fatima Guardian",
+        studentName: "Amina Applicant",
+        applicationReference: "STU-2026-000001",
+        admissionNumber: "FGCI/2026/0001",
+        gradeLevel: "JSS3",
+        classArm: "JSS3A",
+      },
+    });
   });
 
   it("uses distinct idempotency keys for parent registration decisions", () => {

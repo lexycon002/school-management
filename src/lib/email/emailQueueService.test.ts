@@ -82,6 +82,34 @@ describe("email outbox processing", () => {
     });
   });
 
+  it("records invalid recipient addresses as failed without making them sendable", async () => {
+    const id = await enqueueEmailNotification(transaction as never, {
+      recipientEmail: "not-an-email",
+      recipientName: "Student",
+      notificationType: "STUDENT_APPLICATION_RECEIVED",
+      subject: "Application received",
+      templateId: "student-application-received",
+      payload: { studentName: "Student" },
+      idempotencyKey: "student-application-received:invalid-recipient",
+      relatedEntityId: "student-1",
+    });
+
+    expect(id).toBe("email-1");
+    expect(transaction.emailNotification.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: [
+          expect.objectContaining({
+            status: "FAILED",
+            isRetryable: false,
+            lastError: expect.stringContaining("was not sent"),
+          }),
+        ],
+      })
+    );
+    expect(transaction.$queryRaw).not.toHaveBeenCalled();
+    expect(deliverEmailNotification).not.toHaveBeenCalled();
+  });
+
   it("marks a Brevo-accepted message accepted and never calls it delivered", async () => {
     const accepted = await processEmailNotification("email-1");
 
@@ -99,7 +127,7 @@ describe("email outbox processing", () => {
 
   it("schedules transient failures with bounded exponential retry state", async () => {
     deliverEmailNotification.mockRejectedValueOnce(
-      new EmailDeliveryError("Brevo could not be reached.", true, true)
+      new EmailDeliveryError("Connection failed before submission.", true, true)
     );
 
     const accepted = await processEmailNotification("email-1");
@@ -115,7 +143,70 @@ describe("email outbox processing", () => {
         data: expect.objectContaining({
           status: "PENDING",
           nextRetryAt: expect.any(Date),
-          lastError: "Brevo could not be reached.",
+          lastError: "Connection failed before submission.",
+          isRetryable: true,
+        }),
+      })
+    );
+  });
+
+  it("keeps ambiguous Brevo outcomes in manual review instead of automatically resending", async () => {
+    deliverEmailNotification.mockRejectedValueOnce(
+      new EmailDeliveryError(
+        "The Brevo request outcome is unknown. Manual review is required before retrying.",
+        false,
+        true
+      )
+    );
+
+    const accepted = await processEmailNotification("email-1");
+
+    expect(accepted).toBe(false);
+    expect(deliverEmailNotification).toHaveBeenCalledTimes(1);
+    expect(prisma.emailNotification.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "email-1",
+          status: "PROCESSING",
+          leaseToken: "claim-token",
+        },
+        data: expect.objectContaining({
+          status: "FAILED",
+          nextRetryAt: null,
+          lastError: expect.stringContaining("Manual review is required"),
+          isRetryable: true,
+        }),
+      })
+    );
+  });
+
+  it("requires manual review instead of automatic resend when acceptance cannot be recorded", async () => {
+    let transactionCalls = 0;
+    prisma.$transaction.mockImplementation(
+      async (callback: (tx: typeof transaction) => Promise<unknown>) => {
+        transactionCalls += 1;
+        if (transactionCalls === 2) {
+          throw new Error("outbox update unavailable");
+        }
+        return callback(transaction);
+      }
+    );
+
+    const accepted = await processEmailNotification("email-1");
+
+    expect(accepted).toBe(false);
+    expect(deliverEmailNotification).toHaveBeenCalledTimes(1);
+    expect(prisma.emailNotification.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "email-1",
+          status: "PROCESSING",
+          leaseToken: "claim-token",
+        },
+        data: expect.objectContaining({
+          status: "FAILED",
+          nextRetryAt: null,
+          lastError: expect.stringContaining("Brevo accepted the email"),
           isRetryable: true,
         }),
       })

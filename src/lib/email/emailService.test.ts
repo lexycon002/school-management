@@ -71,4 +71,17 @@ describe("parent OTP email delivery", () => {
     ).rejects.toThrow("The parent verification code has expired.");
     expect(sendTransactionalEmail).not.toHaveBeenCalled();
   });
+
+  it("does not send a notification to an invalid stored recipient address", async () => {
+    await expect(
+      deliverEmailNotification({
+        recipientEmail: "not-an-email",
+        recipientName: "Parent",
+        notificationType: EmailNotificationType.PARENT_REGISTRATION_OTP,
+        templateId: "parent-registration-otp",
+        payload: {},
+      })
+    ).rejects.toThrow("Recipient email address is missing or invalid");
+    expect(sendTransactionalEmail).not.toHaveBeenCalled();
+  });
 });

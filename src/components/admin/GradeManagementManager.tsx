@@ -4,6 +4,7 @@ import type { Grade } from "@prisma/client";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition, type FormEvent } from "react";
 import { toast } from "react-toastify";
+import ConfirmationDialog from "@/components/ConfirmationDialog";
 import {
   createGrade,
   setGradeActive,
@@ -27,39 +28,33 @@ type GradeStatusFilter = "ALL" | "ACTIVE" | "INACTIVE";
 
 function GradeCard({ grade }: { grade: GradeRecord }) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
+  const [isSaving, setIsSaving] = useState(false);
+  const [pendingStatus, setPendingStatus] = useState<boolean | null>(null);
   const label = getSchoolGradeLabel(grade.level) ?? `Unsupported level ${grade.level}`;
   const storedLabelMatches =
     grade.displayName.replace(/\s+/g, "").toLocaleUpperCase() === label;
 
-  const toggleStatus = () => {
-    const nextIsActive = !grade.isActive;
-    if (
-      !window.confirm(
-        `${nextIsActive ? "Activate" : "Deactivate"} ${label}?`
-      )
-    ) {
-      return;
-    }
-
-    startTransition(async () => {
-      try {
-        const result = await setGradeActive({
-          id: grade.id,
-          isActive: nextIsActive,
-        });
-        if (!result.success) {
-          toast.error(result.error ?? "Unable to update grade status.");
-          return;
-        }
-        toast.success(
-          `${label} ${nextIsActive ? "activated" : "deactivated"}.`
-        );
-        router.refresh();
-      } catch {
-        toast.error("Unable to update grade status. Please try again.");
+  const updateStatus = async () => {
+    if (pendingStatus === null) return false;
+    setIsSaving(true);
+    try {
+      const result = await setGradeActive({
+        id: grade.id,
+        isActive: pendingStatus,
+      });
+      if (!result.success) {
+        toast.error(result.error ?? "Unable to update grade status.");
+        return false;
       }
-    });
+      toast.success(`${label} ${pendingStatus ? "activated" : "deactivated"}.`);
+      router.refresh();
+      return true;
+    } catch {
+      toast.error("Unable to update grade status. Please try again.");
+      return false;
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -83,13 +78,26 @@ function GradeCard({ grade }: { grade: GradeRecord }) {
         </div>
         <button
           type="button"
-          onClick={toggleStatus}
-          disabled={isPending}
+          onClick={() => setPendingStatus(!grade.isActive)}
+          disabled={isSaving}
           className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {isPending ? "Saving..." : grade.isActive ? "Deactivate" : "Activate"}
+          {isSaving ? "Saving..." : grade.isActive ? "Deactivate" : "Activate"}
         </button>
       </header>
+      <ConfirmationDialog
+        open={pendingStatus !== null}
+        title={`${pendingStatus ? "Activate" : "Deactivate"} ${label}?`}
+        description={
+          <p>
+            This will {pendingStatus ? "make" : "stop"} {label} available for
+            school operations.
+          </p>
+        }
+        confirmLabel={pendingStatus ? "Activate grade" : "Deactivate grade"}
+        onCancel={() => setPendingStatus(null)}
+        onConfirm={updateStatus}
+      />
 
       {!storedLabelMatches && (
         <p

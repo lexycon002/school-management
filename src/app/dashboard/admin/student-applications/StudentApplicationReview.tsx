@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, useState, useTransition } from "react";
+import { FormEvent, useState, useTransition, type ReactNode } from "react";
+import ConfirmationDialog from "@/components/ConfirmationDialog";
 import {
   editStudentApplication,
   listStudentVerificationPage,
@@ -33,7 +34,7 @@ function StudentApplicationCard({
   classes: StudentVerificationPageData["classes"];
   disabled: boolean;
   onSave: (details: Record<string, string>) => void;
-  onReview: (input: Record<string, unknown>) => void;
+  onReview: (input: Record<string, unknown>) => Promise<boolean>;
 }) {
   const student = application.student;
   const requestedClassIsActive = Boolean(
@@ -49,6 +50,13 @@ function StudentApplicationCard({
     requestedClassIsActive && student ? String(student.classId) : ""
   );
   const [reviewNote, setReviewNote] = useState("");
+  const [confirmation, setConfirmation] = useState<{
+    title: string;
+    description: ReactNode;
+    confirmLabel: string;
+    confirmVariant: "primary" | "danger";
+    input: Record<string, unknown>;
+  } | null>(null);
   const eligibleClasses = classes.filter(
     (schoolClass) => schoolClass.gradeId === student?.gradeId
   );
@@ -79,17 +87,25 @@ function StudentApplicationCard({
     if (!reviewNote.trim()) {
       return;
     }
-    if (
-      window.confirm(
-        `Reject ${applicantName}'s application?\n\nReason: ${reviewNote.trim()}`
-      )
-    ) {
-      onReview({
+    setConfirmation({
+      title: `Reject ${applicantName}'s application?`,
+      description: (
+        <>
+          <p>This application will be rejected and will not proceed to admission.</p>
+          {application.isActive && (
+            <p>Rejecting this application will also deactivate the applicant&apos;s account.</p>
+          )}
+          <p><strong>Reason:</strong> {reviewNote.trim()}</p>
+        </>
+      ),
+      confirmLabel: "Reject application",
+      confirmVariant: "danger",
+      input: {
         userId: application.id,
         decision: "REJECT",
         reviewNote: reviewNote.trim(),
-      });
-    }
+      },
+    });
   };
 
   const approve = () => {
@@ -106,12 +122,19 @@ function StudentApplicationCard({
       student.class ? ` — current class ${student.class.name}` : " — no class arm allocated"
     }`;
     const finalAssignment = `Grade ${gradeLabel} — ${finalClass.name}`;
-    if (
-      window.confirm(
-        `Approve ${applicantName}?\n\nRequested: ${requestedAssignment}\nVerified: ${finalAssignment}\n\nConfirm that you reviewed this class and grade assignment.`
-      )
-    ) {
-      onReview({
+    setConfirmation({
+      title: `Approve ${applicantName}?`,
+      description: (
+        <>
+          <p>Approval will verify this student application using the reviewed grade and class assignment.</p>
+          <p><strong>Requested assignment:</strong> {requestedAssignment}</p>
+          <p><strong>Verified assignment:</strong> {finalAssignment}</p>
+          <p>Confirm that you reviewed the requested and verified assignment before approving.</p>
+        </>
+      ),
+      confirmLabel: "Approve application",
+      confirmVariant: "primary",
+      input: {
         userId: application.id,
         decision: "APPROVE",
         reviewNote: reviewNote.trim(),
@@ -119,8 +142,8 @@ function StudentApplicationCard({
         requestedClassId: student.classId,
         requestedGradeId: student.gradeId,
         verifiedClassId: Number(classId),
-      });
-    }
+      },
+    });
   };
 
   return (
@@ -129,6 +152,17 @@ function StudentApplicationCard({
         inconsistent ? "border-amber-300 bg-amber-50/40" : "border-gray-200"
       }`}
     >
+      <ConfirmationDialog
+        open={confirmation !== null}
+        title={confirmation?.title ?? ""}
+        description={confirmation?.description ?? ""}
+        confirmLabel={confirmation?.confirmLabel ?? "Confirm"}
+        confirmVariant={confirmation?.confirmVariant}
+        onCancel={() => setConfirmation(null)}
+        onConfirm={async () =>
+          confirmation ? onReview(confirmation.input) : false
+        }
+      />
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="font-semibold text-gray-900">{applicantName}</h3>
@@ -253,7 +287,10 @@ function StudentApplicationCard({
               />
             </label>
             <p className="text-sm text-gray-600 sm:col-span-2 lg:col-span-3">
-              Admission number: {student.admissionNumber} · Submitted{" "}
+              {application.applicationStatus === "APPROVED"
+                ? `Admission number: ${student.admissionNumber ?? "—"}`
+                : `Application reference: ${student.applicationReference ?? "—"}`}{" "}
+              · Submitted{" "}
               {new Date(application.createdAt).toLocaleString()}
             </p>
             <button
@@ -365,7 +402,7 @@ function HistoryTable({ applications }: { applications: StudentApplication[] }) 
         <thead className="bg-gray-50 text-gray-700">
           <tr>
             <th className="p-3">Applicant</th>
-            <th className="p-3">Admission</th>
+            <th className="p-3">Reference / admission</th>
             <th className="p-3">Assignment</th>
             <th className="p-3">Status</th>
             <th className="p-3">Reviewer / reviewed</th>
@@ -380,7 +417,11 @@ function HistoryTable({ applications }: { applications: StudentApplication[] }) 
                 <div className="text-gray-600">{application.email ?? "—"}</div>
                 <div className="text-gray-600">{application.phone ?? "—"}</div>
               </td>
-              <td className="p-3">{application.student?.admissionNumber ?? "—"}</td>
+              <td className="p-3">
+                {application.applicationStatus === "APPROVED"
+                  ? application.student?.admissionNumber ?? "—"
+                  : application.student?.applicationReference ?? "—"}
+              </td>
               <td className="p-3">
                 {application.student
                   ? `Grade ${
@@ -495,7 +536,8 @@ export default function StudentApplicationReview({
     });
   };
 
-  const reviewApplication = (input: Record<string, unknown>) => {
+  const reviewApplication = (input: Record<string, unknown>): Promise<boolean> =>
+    new Promise((resolve) => {
     setError("");
     setMessage("");
     startTransition(async () => {
@@ -503,6 +545,7 @@ export default function StudentApplicationReview({
         const result = await reviewStudentApplication(input);
         if (!result.success) {
           setError(result.error ?? "Application review could not be completed.");
+          resolve(false);
           return;
         }
         setMessage(
@@ -511,11 +554,13 @@ export default function StudentApplicationReview({
             : "Student application rejected."
         );
         await refreshCurrentPage();
+        resolve(true);
       } catch {
         setError("Application review could not be completed. Please try again.");
+        resolve(false);
       }
     });
-  };
+    });
 
   const applications = data?.applications ?? [];
   const pendingApplications = applications.filter(

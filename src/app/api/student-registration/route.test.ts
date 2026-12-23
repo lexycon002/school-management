@@ -112,7 +112,7 @@ describe("student registration by intended grade", () => {
       email: "amina@example.test",
       name: "Amina",
       student: {
-        admissionNumber: "STU-2026-000031",
+        applicationReference: "STU-2026-000031",
         surname: "Applicant",
         otherName: null,
       },
@@ -127,8 +127,17 @@ describe("student registration by intended grade", () => {
     "registers using the existing active grade $displayName ($id)",
     async ({ id }) => {
       const response = await POST(registrationRequest(id));
+      const responseBody = await response.json();
+      const acknowledgementInput =
+        notificationFactory.buildStudentApplicationReceivedEmails.mock.calls[0][0];
 
       expect(response.status).toBe(202);
+      expect(responseBody).toMatchObject({
+        applicationReference: "STU-2026-000031",
+      });
+      expect(acknowledgementInput.applicationReference).toBe(
+        responseBody.applicationReference
+      );
       expect(transaction.grade.findUnique).toHaveBeenCalledWith({
         where: { id },
         select: { id: true, level: true, isActive: true },
@@ -141,6 +150,7 @@ describe("student registration by intended grade", () => {
             isActive: false,
             student: {
               create: expect.objectContaining({
+                applicationReference: "STU-2026-000031",
                 gradeId: id,
                 classId: null,
               }),
@@ -152,13 +162,52 @@ describe("student registration by intended grade", () => {
         expect.objectContaining({
           userId: "student-user-1",
           gradeLevel: id - 20,
-          admissionNumber: "STU-2026-000031",
+          applicationReference: "STU-2026-000031",
         })
       );
       expect(emailQueue.enqueueEmailNotification).toHaveBeenCalledTimes(2);
       expect(emailQueue.processEmailNotificationSafely).toHaveBeenCalledTimes(2);
     }
   );
+
+  it("returns a distinct application reference from the application-reference sequence", async () => {
+    transaction.$queryRaw
+      .mockResolvedValueOnce([{ value: BigInt(31) }])
+      .mockResolvedValueOnce([{ value: BigInt(32) }]);
+    transaction.user.create
+      .mockResolvedValueOnce({
+        id: "student-user-1",
+        email: "amina@example.test",
+        name: "Amina",
+        student: {
+          applicationReference: "STU-2026-000031",
+          surname: "Applicant",
+          otherName: null,
+        },
+      })
+      .mockResolvedValueOnce({
+        id: "student-user-2",
+        email: "amina@example.test",
+        name: "Amina",
+        student: {
+          applicationReference: "STU-2026-000032",
+          surname: "Applicant",
+          otherName: null,
+        },
+      });
+    emailQueue.enqueueEmailNotification.mockResolvedValue("email-queued");
+
+    const first = await POST(registrationRequest(gradeFixtures[0].id));
+    const second = await POST(registrationRequest(gradeFixtures[0].id));
+
+    expect(await first.json()).toMatchObject({
+      applicationReference: "STU-2026-000031",
+    });
+    expect(await second.json()).toMatchObject({
+      applicationReference: "STU-2026-000032",
+    });
+    expect(transaction.$queryRaw).toHaveBeenCalledTimes(2);
+  });
 
   it("keeps a successful registration successful when post-commit email processing fails", async () => {
     emailQueue.processEmailNotificationSafely.mockResolvedValue(undefined);
@@ -261,7 +310,7 @@ describe("student registration by intended grade", () => {
     transaction.user.create.mockRejectedValueOnce(
       Object.assign(new Error("Unique constraint failed"), {
         code: "P2002",
-        meta: { target: ["Student_admissionNumber_key"] },
+        meta: { target: ["Student_applicationReference_key"] },
       })
     );
 

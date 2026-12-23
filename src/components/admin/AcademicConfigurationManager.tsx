@@ -13,8 +13,10 @@ import {
   useState,
   useTransition,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import { toast } from "react-toastify";
+import ConfirmationDialog from "@/components/ConfirmationDialog";
 import {
   activateAcademicSession,
   activateAcademicTerm,
@@ -155,6 +157,13 @@ export default function AcademicConfigurationManager({
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const [activationConfirmation, setActivationConfirmation] = useState<{
+    title: string;
+    description: ReactNode;
+    confirmLabel: string;
+    successMessage: string;
+    action: () => Promise<ActionResult>;
+  } | null>(null);
   const activeSession = sessions.find((session) => session.isActive);
   const activeTerm = activeSession?.terms.find((term) => term.isActive);
 
@@ -254,40 +263,63 @@ export default function AcademicConfigurationManager({
   };
 
   const requestSessionActivation = (session: AcademicSessionView) => {
-    if (
-      !window.confirm(
-        `Switch the active academic session to ${session.name}? The current active term will be deactivated. No term in the selected session will be activated.`
-      )
-    ) {
-      return;
-    }
-
-    runAction(
-      () => activateAcademicSession(session.id),
-      `${session.name} is now the active session.`
-    );
+    setActivationConfirmation({
+      title: `Switch the active academic session to ${session.name}?`,
+      description: (
+        <p>
+          The current active term will be deactivated. No term in the selected
+          session will be activated.
+        </p>
+      ),
+      confirmLabel: "Switch session",
+      successMessage: `${session.name} is now the active session.`,
+      action: () => activateAcademicSession(session.id),
+    });
   };
 
   const requestTermActivation = (
     session: AcademicSessionView,
     term: AcademicTermView
   ) => {
-    if (
-      !window.confirm(
-        `Activate ${termLabels[term.name]} for ${session.name}? The currently active term will be deactivated.`
-      )
-    ) {
-      return;
-    }
+    setActivationConfirmation({
+      title: `Activate ${termLabels[term.name]} for ${session.name}?`,
+      description: (
+        <p>The currently active term will be deactivated.</p>
+      ),
+      confirmLabel: "Activate term",
+      successMessage: `${termLabels[term.name]} is now active.`,
+      action: () => activateAcademicTerm(term.id),
+    });
+  };
 
-    runAction(
-      () => activateAcademicTerm(term.id),
-      `${termLabels[term.name]} is now active.`
-    );
+  const confirmActivation = async () => {
+    if (!activationConfirmation) return false;
+    try {
+      const result = await activationConfirmation.action();
+      if (!result.success) {
+        toast.error(result.error ?? "The academic configuration could not be saved.");
+        return false;
+      }
+
+      toast.success(activationConfirmation.successMessage);
+      router.refresh();
+      return true;
+    } catch {
+      toast.error("The academic configuration could not be saved. Please try again.");
+      return false;
+    }
   };
 
   return (
     <div className="space-y-6 p-4 sm:p-6 lg:p-8">
+      <ConfirmationDialog
+        open={activationConfirmation !== null}
+        title={activationConfirmation?.title ?? ""}
+        description={activationConfirmation?.description ?? ""}
+        confirmLabel={activationConfirmation?.confirmLabel ?? "Confirm"}
+        onCancel={() => setActivationConfirmation(null)}
+        onConfirm={confirmActivation}
+      />
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
           <p className="text-sm font-medium text-sky-700">Academics</p>

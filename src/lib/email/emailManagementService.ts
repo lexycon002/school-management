@@ -28,6 +28,7 @@ function getSafePayloadDetails(
   > = {
     [EmailNotificationType.STUDENT_APPLICATION_RECEIVED]: [
       ["Applicant", "studentName"],
+      ["Application reference", "applicationReference"],
     ],
     [EmailNotificationType.STUDENT_APPLICATION_ADMIN]: [
       ["Applicant", "studentName"],
@@ -36,6 +37,7 @@ function getSafePayloadDetails(
     ],
     [EmailNotificationType.STUDENT_APPLICATION_APPROVED]: [
       ["Student", "studentName"],
+      ["Application reference", "applicationReference"],
       ["Grade", "gradeLevel"],
       ["Class arm", "classArm"],
     ],

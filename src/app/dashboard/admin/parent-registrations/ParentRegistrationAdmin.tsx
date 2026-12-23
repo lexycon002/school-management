@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, useState, useTransition } from "react";
+import { FormEvent, useState, useTransition, type ReactNode } from "react";
+import ConfirmationDialog from "@/components/ConfirmationDialog";
 import {
   addTrustedGuardianContact,
   removeTrustedGuardianContact,
@@ -18,7 +19,7 @@ type RegistrationRecord = {
   verifiedAt: Date | null;
   createdAt: Date;
   student: {
-    admissionNumber: string;
+    admissionNumber: string | null;
     user: { name: string | null };
   };
 };
@@ -28,7 +29,7 @@ type TrustedContactRecord = {
   type: string;
   value: string;
   student: {
-    admissionNumber: string;
+    admissionNumber: string | null;
     user: { name: string | null };
   };
 };
@@ -43,6 +44,34 @@ const ParentRegistrationAdmin = ({
   const [contactMessage, setContactMessage] = useState("");
   const [reviewMessage, setReviewMessage] = useState("");
   const [isPending, startTransition] = useTransition();
+  const [confirmation, setConfirmation] = useState<{
+    title: string;
+    description: ReactNode;
+    confirmLabel: string;
+    confirmVariant: "primary" | "danger";
+    action: () => Promise<boolean>;
+  } | null>(null);
+
+  const runConfirmedAction = (
+    action: () => Promise<{ success: boolean; error?: string }>,
+    setResultMessage: (message: string) => void,
+    successMessage: string,
+    failureMessage: string
+  ) =>
+    new Promise<boolean>((resolve) => {
+      startTransition(async () => {
+        try {
+          const result = await action();
+          setResultMessage(
+            result.success ? successMessage : result.error ?? failureMessage
+          );
+          resolve(result.success);
+        } catch {
+          setResultMessage(failureMessage);
+          resolve(false);
+        }
+      });
+    });
 
   const saveTrustedContact = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -65,33 +94,71 @@ const ParentRegistrationAdmin = ({
     });
   };
 
-  const review = (
-    event: FormEvent<HTMLFormElement>,
-    requestId: string,
-    decision: "APPROVE" | "REJECT"
+  const requestReview = (
+    registration: RegistrationRecord,
+    decision: "APPROVE" | "REJECT",
+    reviewNote: string
   ) => {
-    event.preventDefault();
-    const formData = new FormData(event.currentTarget);
-    const reviewNote = String(formData.get("reviewNote") ?? "");
     if (decision === "REJECT" && !reviewNote.trim()) {
       setReviewMessage("Add a reason before rejecting a request.");
       return;
     }
 
-    startTransition(async () => {
-      const result = await reviewParentRegistration({
-        requestId,
-        decision,
-        reviewNote,
-      });
-      setReviewMessage(
-        result.success ? "Review completed." : result.error ?? "Unable to complete review."
-      );
+    setConfirmation({
+      title: `${decision === "APPROVE" ? "Approve" : "Reject"} ${registration.fullName}'s parent registration?`,
+      description: (
+        <>
+          <p>
+            {decision === "APPROVE"
+              ? "Approval will verify this parent registration and its linked student relationship."
+              : "This parent registration will be rejected and will not be verified."}
+          </p>
+          <p><strong>Student:</strong> {registration.student.user.name ?? "Student"}</p>
+          {decision === "REJECT" && <p><strong>Reason:</strong> {reviewNote.trim()}</p>}
+        </>
+      ),
+      confirmLabel: decision === "APPROVE" ? "Approve registration" : "Reject registration",
+      confirmVariant: decision === "APPROVE" ? "primary" : "danger",
+      action: () =>
+        runConfirmedAction(
+          () =>
+            reviewParentRegistration({
+              requestId: registration.id,
+              decision,
+              reviewNote,
+            }),
+          setReviewMessage,
+          decision === "APPROVE" ? "Review completed." : "Request rejected.",
+          "Unable to complete review."
+        ),
     });
+  };
+
+  const review = (
+    event: FormEvent<HTMLFormElement>,
+    registration: RegistrationRecord,
+    decision: "APPROVE" | "REJECT"
+  ) => {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    requestReview(
+      registration,
+      decision,
+      String(formData.get("reviewNote") ?? "")
+    );
   };
 
   return (
     <main className="m-4 flex-1 space-y-6 rounded-md bg-white p-4">
+      <ConfirmationDialog
+        open={confirmation !== null}
+        title={confirmation?.title ?? ""}
+        description={confirmation?.description ?? ""}
+        confirmLabel={confirmation?.confirmLabel ?? "Confirm"}
+        confirmVariant={confirmation?.confirmVariant}
+        onCancel={() => setConfirmation(null)}
+        onConfirm={async () => confirmation ? confirmation.action() : false}
+      />
       <h1 className="text-xl font-semibold">Parent registrations</h1>
 
       <section className="rounded-md border p-4">
@@ -140,18 +207,30 @@ const ParentRegistrationAdmin = ({
             {contacts.map((contact) => (
               <li key={contact.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 text-sm">
                 <span>
-                  {contact.type}: {contact.value} — {contact.student.user.name ?? "Student"} ({contact.student.admissionNumber})
+                  {contact.type}: {contact.value} — {contact.student.user.name ?? "Student"} ({contact.student.admissionNumber ?? "Admission number not assigned"})
                 </span>
                 <button
                   type="button"
                   disabled={isPending}
                   onClick={() => {
-                    if (!window.confirm("Remove this trusted contact?")) return;
-                    startTransition(async () => {
-                      const result = await removeTrustedGuardianContact(contact.id);
-                      setContactMessage(
-                        result.success ? "Trusted contact removed." : result.error ?? "Unable to remove contact."
-                      );
+                    setConfirmation({
+                      title: "Remove trusted contact?",
+                      description: (
+                        <p>
+                          This will permanently remove {contact.type.toLowerCase()}{" "}
+                          <strong>{contact.value}</strong> from{" "}
+                          {contact.student.user.name ?? "the student"}&apos;s trusted contacts.
+                        </p>
+                      ),
+                      confirmLabel: "Remove contact",
+                      confirmVariant: "danger",
+                      action: () =>
+                        runConfirmedAction(
+                          () => removeTrustedGuardianContact(contact.id),
+                          setContactMessage,
+                          "Trusted contact removed.",
+                          "Unable to remove contact."
+                        ),
                     });
                   }}
                   className="rounded-md bg-red-700 px-3 py-1 text-white disabled:opacity-50"
@@ -176,14 +255,14 @@ const ParentRegistrationAdmin = ({
                   <p><strong>Applicant:</strong> {registration.fullName}</p>
                   <p><strong>Email:</strong> {registration.email}</p>
                   <p><strong>Phone:</strong> {registration.phone}</p>
-                  <p><strong>Student:</strong> {registration.student.user.name ?? "Student"} ({registration.student.admissionNumber})</p>
+                  <p><strong>Student:</strong> {registration.student.user.name ?? "Student"} ({registration.student.admissionNumber ?? "Admission number not assigned"})</p>
                   <p><strong>Address:</strong> {registration.address}</p>
                   <p><strong>Blood type:</strong> {registration.bloodType}</p>
                   <p><strong>Contact verified:</strong> {registration.verifiedAt ? "Yes" : "No"}</p>
                   <p><strong>Submitted:</strong> {registration.createdAt.toLocaleString()}</p>
                 </div>
                 <form
-                  onSubmit={(event) => review(event, registration.id, "APPROVE")}
+                  onSubmit={(event) => review(event, registration, "APPROVE")}
                   className="mt-4 flex flex-wrap items-end gap-3"
                 >
                   <label className="flex min-w-56 flex-1 flex-col gap-1 text-sm">
@@ -203,21 +282,10 @@ const ParentRegistrationAdmin = ({
                     onClick={(event) => {
                       const form = event.currentTarget.form;
                       if (!form) return;
-                      const reviewNote = String(new FormData(form).get("reviewNote") ?? "");
-                      if (!reviewNote.trim()) {
-                        setReviewMessage("Add a reason before rejecting a request.");
-                        return;
-                      }
-                      startTransition(async () => {
-                        const result = await reviewParentRegistration({
-                          requestId: registration.id,
-                          decision: "REJECT",
-                          reviewNote,
-                        });
-                        setReviewMessage(
-                          result.success ? "Request rejected." : result.error ?? "Unable to reject request."
-                        );
-                      });
+                      const reviewNote = String(
+                        new FormData(form).get("reviewNote") ?? ""
+                      );
+                      requestReview(registration, "REJECT", reviewNote);
                     }}
                     className="rounded-md bg-red-700 px-4 py-2 text-white disabled:opacity-50"
                   >

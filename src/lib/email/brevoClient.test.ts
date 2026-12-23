@@ -94,13 +94,66 @@ describe("Brevo transactional email client", () => {
     );
 
     await expect(result).rejects.toMatchObject({
-      retryable: true,
+      retryable: false,
       manualRetryable: true,
-      message: "Brevo rejected the email request (HTTP 503).",
+      message: expect.stringContaining("provider acceptance is unknown"),
     });
     expect(fetchMock.mock.calls[0][1].body).not.toContain(
       "sensitive provider response"
     );
+  });
+
+  it("routes an ambiguous network timeout to manual review without automatic retry", async () => {
+    fetchMock.mockRejectedValueOnce(
+      Object.assign(new Error("request timed out"), { name: "AbortError" })
+    );
+
+    await expect(
+      sendTransactionalEmail(
+        { email: "student@example.test" },
+        { subject: "Test", htmlContent: "<p>Test</p>", textContent: "Test" }
+      )
+    ).rejects.toMatchObject({
+      retryable: false,
+      manualRetryable: true,
+      message: expect.stringContaining("outcome is unknown"),
+    });
+  });
+
+  it("keeps automatic retry for a connection failure known to precede submission", async () => {
+    fetchMock.mockRejectedValueOnce(
+      Object.assign(new TypeError("fetch failed"), {
+        cause: Object.assign(new Error("connection refused"), {
+          code: "ECONNREFUSED",
+        }),
+      })
+    );
+
+    await expect(
+      sendTransactionalEmail(
+        { email: "student@example.test" },
+        { subject: "Test", htmlContent: "<p>Test</p>", textContent: "Test" }
+      )
+    ).rejects.toMatchObject({
+      retryable: true,
+      manualRetryable: true,
+      message: expect.stringContaining("before the request was submitted"),
+    });
+  });
+
+  it("keeps automatic retry for a transient response that explicitly rejects the request", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("", { status: 429 }));
+
+    await expect(
+      sendTransactionalEmail(
+        { email: "student@example.test" },
+        { subject: "Test", htmlContent: "<p>Test</p>", textContent: "Test" }
+      )
+    ).rejects.toMatchObject({
+      retryable: true,
+      manualRetryable: true,
+      message: "Brevo rejected the email request (HTTP 429).",
+    });
   });
 
   it("treats permanent request failures as non-retryable", async () => {

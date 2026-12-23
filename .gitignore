@@ -15,22 +15,52 @@
 
 # production
 /build
+/dist/
 
 # misc
 .DS_Store
 *.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
 
 # debug
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# local env files
+# local environment files; keep safe example templates versionable
 .env
-.env*.local
+.env.*
+!.env.example
+!.env.*.example
 
 # vercel
 .vercel
+
+# local tooling and backups
+/.tsupgrader/
+/prisma/migrations_backu/
+
+# generated assessment report
+/.github/modernize/assessment/engines/facts/business-workflows.md
+
+# local-only migration validation artifacts
+/prisma/migrations/20261221000000_separate_application_and_admission_numbers/validate-duplicate-identifiers.sql
+/prisma/migrations/20261221000000_separate_application_and_admission_numbers/validate-malformed-identifiers.sql
+/prisma/migrations/20261221000000_separate_application_and_admission_numbers/validate-migration.ps1
+/prisma/migrations/20261221000000_separate_application_and_admission_numbers/validate-migration.sql
+/prisma/migrations/20261221000000_separate_application_and_admission_numbers/validate-overflow-2147483645.sql
+/prisma/migrations/20261221000000_separate_application_and_admission_numbers/validate-overflow-2147483647.sql
+/prisma/migrations/20261221000000_separate_application_and_admission_numbers/validate-overflow-identifiers.sql
+/prisma/migrations/20261221000000_separate_application_and_admission_numbers/validate-partial-migration.sql
+/prisma/migrations/20261221000000_separate_application_and_admission_numbers/validate-pending-approved-rollback.sql
+/prisma/migrations/20261221000000_separate_application_and_admission_numbers/validate-rejected-changed-rollback.sql
+/prisma/migrations/20261221000000_separate_application_and_admission_numbers/validate-repeated-rollback.sql
+/prisma/migrations/20261221000000_separate_application_and_admission_numbers/validate-rerun-migration.sql
+/prisma/migrations/20261221000000_separate_application_and_admission_numbers/validate-stale-marker-rerun.sql
 
 # typescript
 *.tsbuildinfo

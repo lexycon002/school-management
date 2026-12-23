@@ -1,6 +1,6 @@
 import { EmailNotificationType } from "@prisma/client";
 import { sendTransactionalEmail } from "./brevoClient";
-import { getEmailConfiguration } from "./emailConfiguration";
+import { getEmailConfiguration, isEmailAddress } from "./emailConfiguration";
 import { decryptParentOtpPayload } from "./emailPayloadCrypto";
 import { renderEmailTemplate } from "./emailTemplates";
 import type { EmailTemplateId } from "./emailTypes";
@@ -14,6 +14,14 @@ export async function deliverEmailNotification(notification: {
   templateId: string;
   payload: Prisma.JsonValue;
 }) {
+  if (!isEmailAddress(notification.recipientEmail)) {
+    throw new EmailDeliveryError(
+      "Recipient email address is missing or invalid; the message was not sent.",
+      false,
+      false
+    );
+  }
+
   const configuration = getEmailConfiguration();
   let payload = notification.payload;
   let otpHash: string | undefined;

@@ -9,6 +9,7 @@ import {
   type FormEvent,
 } from "react";
 import { toast } from "react-toastify";
+import ConfirmationDialog from "@/components/ConfirmationDialog";
 import {
   assignGradingScaleToSession,
   createAssessmentGradeBand,
@@ -61,21 +62,23 @@ function useActionFeedback() {
   const run = (
     action: () => Promise<ActionResult>,
     successMessage: string
-  ) => {
-    startTransition(async () => {
+  ): Promise<boolean> =>
+    new Promise((resolve) => startTransition(async () => {
       try {
         const result = await action();
         if (!result.success) {
           toast.error(result.error ?? "The grading change could not be saved.");
+          resolve(false);
           return;
         }
         toast.success(successMessage);
         router.refresh();
+        resolve(true);
       } catch {
         toast.error("The grading change could not be saved. Please try again.");
+        resolve(false);
       }
-    });
-  };
+    }));
 
   return { isPending, run };
 }
@@ -226,6 +229,7 @@ function GradeBandEditor({
 }) {
   const { isPending, run } = useActionFeedback();
   const [error, setError] = useState("");
+  const [deleteConfirmationOpen, setDeleteConfirmationOpen] = useState(false);
   const existingInterpretation = band?.interpretation ?? "";
   const hasPresetInterpretation = interpretationOptions.includes(existingInterpretation);
   const [interpretationChoice, setInterpretationChoice] = useState(
@@ -270,13 +274,7 @@ function GradeBandEditor({
   };
 
   const remove = () => {
-    if (!band || !window.confirm(`Delete the unused ${band.code} band?`)) {
-      return;
-    }
-    run(
-      () => deleteAssessmentGradeBand(band.id),
-      "Unused grade band deleted."
-    );
+    if (band) setDeleteConfirmationOpen(true);
   };
 
   return (
@@ -284,6 +282,27 @@ function GradeBandEditor({
       onSubmit={submit}
       className="grid grid-cols-1 items-end gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2 xl:grid-cols-[0.8fr_0.8fr_0.8fr_1.2fr_1fr_auto]"
     >
+      <ConfirmationDialog
+        open={deleteConfirmationOpen}
+        title={`Delete grade band ${band?.code ?? ""}?`}
+        description={
+          <p>
+            This will permanently delete the unused grade band. This action
+            cannot be undone.
+          </p>
+        }
+        confirmLabel="Delete grade band"
+        confirmVariant="danger"
+        onCancel={() => setDeleteConfirmationOpen(false)}
+        onConfirm={async () =>
+          band
+            ? run(
+                () => deleteAssessmentGradeBand(band.id),
+                "Unused grade band deleted."
+              )
+            : false
+        }
+      />
       <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
         Minimum score
         <input
@@ -393,6 +412,7 @@ function GradeBandEditor({
 function ScaleCard({ scale }: { scale: GradingScaleView }) {
   const { isPending, run } = useActionFeedback();
   const [error, setError] = useState("");
+  const [pendingScaleStatus, setPendingScaleStatus] = useState<boolean | null>(null);
   const validation = useMemo(
     () =>
       validateGradingBands(
@@ -424,26 +444,36 @@ function ScaleCard({ scale }: { scale: GradingScaleView }) {
   };
 
   const toggleScale = () => {
-    const nextIsActive = !scale.isActive;
-    if (
-      !window.confirm(
-        `${nextIsActive ? "Activate" : "Deactivate"} ${scale.name}?`
-      )
-    ) {
-      return;
-    }
-    run(
-      () =>
-        setAssessmentGradingScaleActive({
-          id: scale.id,
-          isActive: nextIsActive,
-        }),
-      `Grading scale ${nextIsActive ? "activated" : "deactivated"}.`
-    );
+    setPendingScaleStatus(!scale.isActive);
   };
 
   return (
     <article className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+      <ConfirmationDialog
+        open={pendingScaleStatus !== null}
+        title={`${pendingScaleStatus ? "Activate" : "Deactivate"} ${scale.name}?`}
+        description={
+          <p>
+            {pendingScaleStatus
+              ? "Activating this scale makes it available for assessment grading."
+              : "Deactivating this scale prevents it from being selected for new assessment grading."}
+          </p>
+        }
+        confirmLabel={pendingScaleStatus ? "Activate scale" : "Deactivate scale"}
+        onCancel={() => setPendingScaleStatus(null)}
+        onConfirm={async () =>
+          pendingScaleStatus === null
+            ? false
+            : run(
+                () =>
+                  setAssessmentGradingScaleActive({
+                    id: scale.id,
+                    isActive: pendingScaleStatus,
+                  }),
+                `Grading scale ${pendingScaleStatus ? "activated" : "deactivated"}.`
+              )
+        }
+      />
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-slate-900">{scale.name}</h2>

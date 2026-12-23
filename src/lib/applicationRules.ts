@@ -28,6 +28,12 @@ export function buildStudentApplicationWhere(
               { surname: { contains: term, mode: "insensitive" } },
               { otherName: { contains: term, mode: "insensitive" } },
               { phone: { contains: term, mode: "insensitive" } },
+              {
+                applicationReference: {
+                  contains: term,
+                  mode: "insensitive",
+                },
+              },
               { admissionNumber: { contains: term, mode: "insensitive" } },
             ],
           },
